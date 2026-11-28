@@ -349,6 +349,7 @@ int main(void)
         snprintf(k.cfg.callsign, sizeof k.cfg.callsign, "K1ABC");
         k.dial_hz = 7074000;
         k.cfg.pskreporter = 1; k.cfg.ghostnet = 0;
+        pskr_test_online(1);                             /* as if the 2-minute check found the internet */
         CHECK(app_psk_spot(&k, MODE_FT8, "CQ W1AW FN31", NULL, NULL, 1500.4f, -10, 1764340000) == 0, "FT8 CQ spotted");
         CHECK(app_psk_spot(&k, MODE_FT4, "K1ABC W9XYZ -08", NULL, NULL, 900, -5, 1764340000) == 0, "FT4 reply spotted (the sender, W9XYZ)");
         CHECK(app_psk_spot(&k, MODE_JS8, "N0XYZ: @HB HEARTBEAT EM48 ", NULL, NULL, 1200, -15, 1764340000) == 0, "JS8 heartbeat spotted");
@@ -363,6 +364,9 @@ int main(void)
         pskr_stats_t ps;
         pskr_get(&ps);
         CHECK(ps.queued == 5, "5 spots waiting for the next datagram (%d)", ps.queued);
+        k.cfg.pskreporter = 1;
+        pskr_test_online(0);
+        CHECK(app_psk_spot(&k, MODE_FT8, "CQ N4XYZ EM73", NULL, NULL, 1500, -10, 1764340000) == 2, "offline: the spot is not stored");
     }
 
     printf("[8] stereo sound cards: which channel is used\n");

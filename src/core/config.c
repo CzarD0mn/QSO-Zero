@@ -144,7 +144,7 @@ int config_save(const config_t *c, const char *path)
         if (strcmp(c->inbox_path, def.inbox_path)) fprintf(f, "inbox_path = %s\n", c->inbox_path);
     }
     fprintf(f, "wsprnet_upload = %d\nwsprnet_host = %s\n", c->wsprnet_upload, c->wsprnet_host);
-    fprintf(f, "\n# PSKReporter: FT8 / FT4 / JS8 (not GHOSTNET) / WSPR stations heard, sent every 5 min when online\n"
+    fprintf(f, "\n# PSKReporter: FT8 / FT4 / JS8 (not GHOSTNET) / WSPR stations heard, sent every 5 min; internet checked every 2 min, nothing kept offline\n"
                "pskreporter = %d\npskreporter_antenna = %s\n", c->pskreporter, c->pskreporter_antenna);
     {   /* only a custom server is saved */
         config_t def;

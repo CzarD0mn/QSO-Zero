@@ -6,7 +6,13 @@
  * time). Datagrams go at most once every 5 minutes (plus a random delay, not
  * tied to the clock), the record formats are sent in the first packets and
  * then hourly, and each station is reported at most once an hour per band and
- * mode. With no internet the spots wait up to an hour, then are dropped. */
+ * mode.
+ *
+ * No backlog: the internet is checked every 2 minutes (a TCP connection to
+ * pskreporter.info:443). Spots are only collected while the last check found
+ * a connection; when a check fails, or the upload finds no connection, the
+ * collected spots are discarded. Each upload carries only what was heard since
+ * the previous one. */
 #ifndef QSOZERO_PSKREPORTER_H
 #define QSOZERO_PSKREPORTER_H
 
@@ -16,6 +22,9 @@
 #define PSKR_HOST "report.pskreporter.info"
 #define PSKR_PORT 4739           /* 14739: PSKReporter's test listener */
 #define PSKR_INTERVAL_S 300
+#define PSKR_CHECK_S 120
+#define PSKR_CHECK_HOST "pskreporter.info"
+#define PSKR_CHECK_PORT 443
 
 typedef struct {
     char    call[16], grid[8];
@@ -26,6 +35,8 @@ typedef struct {
 } pskr_spot_t;
 
 typedef struct {
+    int    online;               /* result of the last check */
+    double last_check;           /* UTC, 0 = none yet */
     int    queued, sent, skipped_dupe, dropped, packets;
     double last_send;            /* UTC, 0 = none */
     char   last_error[96];
@@ -37,9 +48,12 @@ void pskr_start(const char *host, int port, const char *(*rcall)(void), const ch
                 const char *antenna);
 void pskr_stop(void);
 /* queue a spot; returns 0 if queued, 1 if the station was reported in the
- * last hour on this band and mode, -1 if invalid */
+ * last hour on this band and mode, 2 if offline (discarded), -1 if invalid */
 int  pskr_add(const pskr_spot_t *s);
-void pskr_send_now(void);        /* tests / /net: send what is queued now */
+void pskr_send_now(void);        /* tests: check the internet, then send what is queued */
+/* tests: where the internet check connects (default pskreporter.info:443) */
+void pskr_set_check(const char *host, int port);
+void pskr_test_online(int online);   /* tests without the thread */
 void pskr_get(pskr_stats_t *out);
 
 /* Who sent a decoded message, and their grid if the message carries it.

@@ -12,7 +12,7 @@ A pocket FT8 / FT4 / JS8 / WSPR station for the **M5Stack Cardputer Zero**, buil
 ## What it does
 
 * **FT8 and FT4:** decode, call CQ, answer stations, and run the whole QSO automatically (report, R-report, RR73, 73). Each QSO is logged to an ADIF file, and can optionally be uploaded to QRZ Logbook and Wavelog. Stations you hear are reported to PSKReporter.
-* **Spots:** FT8, FT4, JS8 and WSPR stations you hear go to PSKReporter every 5 minutes when you're online (JS8 on GHOSTNET is never reported). Turn it off in Setup.
+* **Spots:** FT8, FT4, JS8 and WSPR stations you hear go to PSKReporter every 5 minutes while you're online; nothing is saved up while offline (JS8 on GHOSTNET is never reported). Turn it off in Setup.
 * **JS8:** a native port of JS8Call that works with JS8Call stations. All four speeds, heartbeats, directed messages, free text, optional automatic replies, GHOSTNET and APRS messaging.
 * **WSPR:** beacon to see how far you're heard, and decode other beacons with distance to each one. Spots upload to wsprnet and PSKReporter when you're online.
 * **Rig control:** puts the radio on the right frequency and in USB-Digital mode, and keys PTT over CAT.

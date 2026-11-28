@@ -1629,9 +1629,10 @@ static int handle_command(app_t *a, char *cmd)
         uplink_check_now();
         pskr_stats_t ps;
         pskr_get(&ps);
-        app_status(a, "wsprnet: %s, sent %d (https %d) dropped %d - checking now.  PSKReporter: %s, %d sent, %d waiting%s%s",
+        app_status(a, "wsprnet: %s, sent %d (https %d) dropped %d - checking now.  PSKReporter: %s, %d sent, %d for the next upload%s%s",
                    u.online ? "online" : "offline", u.sent_https + u.sent_http, u.sent_https, u.dropped,
-                   a->cfg.pskreporter ? "on" : "off", ps.sent, ps.queued, ps.last_error[0] ? " - " : "", ps.last_error);
+                   !a->cfg.pskreporter ? "off" : ps.online ? "online" : "offline", ps.sent, ps.queued,
+                   ps.last_error[0] ? " - " : "", ps.last_error);
     }
     else if (!strcmp(cmd, "/upload") || !strcmp(cmd, "/logbook")) {
         lb_stats_t s;

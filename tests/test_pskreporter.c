@@ -4,7 +4,8 @@
  *     4-byte padding), as on pskreporter.info/pskdev
  *   - record formats in the first 3 packets only; sequence numbers count records
  *   - each station once an hour per band and mode, never twice in 5 minutes
- *   - delivered over UDP to a local listener                               */
+ *   - delivered over UDP to a local listener
+ *   - internet check: spots only collected while online; offline = discarded */
 #include <arpa/inet.h>
 #include <netinet/in.h>
 #include <stdio.h>
@@ -21,6 +22,20 @@ static int fails;
 static unsigned g16(const uint8_t *p) { return (unsigned)p[0] << 8 | p[1]; }
 static uint32_t g32(const uint8_t *p) { return (uint32_t)g16(p) << 16 | g16(p + 2); }
 static const char *str_cfg = "K1ABC", *grid_cfg = "FN31PR";
+
+/* a TCP listener standing in for pskreporter.info:443 (the internet check) */
+static int tcp_listener(int *port)
+{
+    int s = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+    setsockopt(s, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+    bind(s, (struct sockaddr *)&a, sizeof a);
+    socklen_t l = sizeof a;
+    getsockname(s, (struct sockaddr *)&a, &l);
+    listen(s, 8);
+    *port = ntohs(a.sin_port);
+    return s;
+}
 static const char *rc(void) { return str_cfg; }
 static const char *rg(void) { return grid_cfg; }
 
@@ -141,7 +156,12 @@ int main(void)
         getsockname(srv, (struct sockaddr *)&a, &al);
         struct timeval tv = {3, 0};
         setsockopt(srv, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        int chk_port, chk = tcp_listener(&chk_port);
+        pskr_set_check("127.0.0.1", chk_port);
         pskr_start("127.0.0.1", ntohs(a.sin_port), rc, rg, NULL);
+        pskr_stats_t st;
+        for (int i = 0; i < 50; ++i) { pskr_get(&st); if (st.last_check > 0) break; usleep(100000); }
+        CHECK(st.online, "internet check at start: online");
         long now = (long)time(NULL);
         pskr_spot_t s = {"W1AW", "FN31", 7075512, -12, "FT8", now};
         CHECK(pskr_add(&s) == 0, "W1AW queued");
@@ -164,7 +184,6 @@ int main(void)
         CHECK(n > 0 && !p.bad && p.tpl_rx && p.tpl_tx && p.tx_rec == 3, "first datagram: record formats + 3 spots (%zd bytes)", n);
         CHECK(g32(b + 8) == 0, "sequence starts at 0");
         uint32_t dom = g32(b + 12);
-        pskr_stats_t st;
         pskr_get(&st);
         CHECK(st.sent == 3 && st.queued == 0 && st.skipped_dupe == 3, "stats: 3 sent, 0 waiting, 3 duplicates skipped");
         int with_tpl = 0;
@@ -181,13 +200,39 @@ int main(void)
         CHECK(with_tpl == 2, "record formats in the first 3 datagrams only (%d of the next 3 had them)", with_tpl);
         pskr_send_now();
         CHECK(recv(srv, b, sizeof b, MSG_DONTWAIT) < 0, "nothing queued: nothing sent");
+        /* the internet goes away: nothing is kept for later */
+        pskr_spot_t o1 = {"K7AAA", "", 7074100, -9, "FT8", now};
+        CHECK(pskr_add(&o1) == 0, "K7AAA queued while online");
+        close(chk);                                           /* the check now fails */
+        pskr_send_now();
+        pskr_get(&st);
+        CHECK(!st.online && st.queued == 0 && recv(srv, b, sizeof b, MSG_DONTWAIT) < 0,
+              "check fails: offline, the waiting spot discarded, nothing sent (%s)", st.last_error);
+        pskr_spot_t o2 = {"K7BBB", "", 7074200, -9, "FT8", now};
+        CHECK(pskr_add(&o2) == 2, "while offline: spots are not stored");
+        chk = tcp_listener(&chk_port);                        /* back online */
+        pskr_set_check("127.0.0.1", chk_port);
+        pskr_send_now();
+        pskr_get(&st);
+        CHECK(st.online && recv(srv, b, sizeof b, MSG_DONTWAIT) < 0, "back online: nothing old is sent");
+        CHECK(pskr_add(&o2) == 0, "K7BBB heard again now: queued (it was never reported)");
+        pskr_send_now();
+        n = recv(srv, b, sizeof b, 0);
+        p = n > 0 ? parse(b, (size_t)n) : (parsed_t){.bad = 1};
+        CHECK(p.tx_rec == 1 && !strcmp(p.calls[0], "K7BBB"), "only the spot heard since coming back online is sent");
+        close(chk);
+
         str_cfg = "N0CALL";
         pskr_spot_t y = {"K9ZZZ", "", 7074000, -1, "FT8", now};
+        chk = tcp_listener(&chk_port);
+        pskr_set_check("127.0.0.1", chk_port);
+        pskr_send_now();
         pskr_add(&y);
         pskr_send_now();
         pskr_get(&st);
         CHECK(recv(srv, b, sizeof b, MSG_DONTWAIT) < 0 && st.queued == 0, "no callsign set yet: spots are dropped, not sent");
         pskr_stop();
+        close(chk);
         close(srv);
     }
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);

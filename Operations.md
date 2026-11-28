@@ -400,9 +400,10 @@ Every station you decode in **FT8**, **FT4**, **JS8** and **WSPR** is reported t
 * It's on by default. Turn it off with Setup › **Spots to PSKReporter**, then Save settings.
 * **JS8 on GHOSTNET is never reported**, even with this on.
 * Each report has the station's callsign, their grid when the message carries it (a CQ, a heartbeat, a GRID answer, a WSPR beacon), the frequency (dial plus audio offset), the SNR, the mode and the time, plus your callsign and grid.
-* Reports go out every 5 minutes, as PSKReporter asks. A station is reported once an hour on each band and mode, and never twice within 5 minutes.
-* With no internet, spots wait up to an hour and are then dropped. Your own callsign is never reported, and nothing is sent until you've set a callsign.
-* `/net` shows how many spots have been sent and how many are waiting. The activity log has a `[psk]` line for each datagram.
+* The internet is checked every 2 minutes. Spots are only collected while that check finds a connection.
+* Uploads go every 5 minutes, as PSKReporter asks, and carry only the stations heard since the previous upload. A station is reported once an hour on each band and mode, and never twice within 5 minutes.
+* **Nothing is saved up while offline.** If a check finds no internet, the spots collected so far are discarded, and nothing more is collected until a check finds the connection again. Your own callsign is never reported, and nothing is sent until you've set a callsign.
+* `/net` shows whether PSKReporter is reachable, how many spots have been sent, and how many are collected for the next upload. The activity log has a `[psk]` line for each datagram.
 * Optional, in `~/.config/qso-zero.conf`: `pskreporter_antenna = EFHW 40m` adds an antenna description to your reports.
 
 To check it's working, search for your callsign as the **receiver** on pskreporter.info a few minutes after decoding some stations.

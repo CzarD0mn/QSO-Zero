@@ -2,6 +2,8 @@
 #include "core/log.h"
 #include <ctype.h>
 #include <errno.h>
+#include <fcntl.h>
+#include <poll.h>
 #include <netdb.h>
 #include <pthread.h>
 #include <stdio.h>
@@ -22,7 +24,6 @@
 #define MAXQ 512
 #define MAX_DGRAM 1400
 #define DUPE_S 3600                /* same station, band and mode: once an hour */
-#define KEEP_S 3600                /* spots wait this long for the internet */
 #define TEMPLATE_PACKETS 3         /* record formats in the first packets ... */
 #define TEMPLATE_EVERY_S 3600      /* ... and then hourly */
 
@@ -199,8 +200,8 @@ static volatile int g_run, g_kick, g_done;
 static pskr_spot_t g_q[MAXQ];
 static int g_nq;
 static pskr_stats_t g_st;
-static char g_host[96], g_ant[64];
-static int g_port;
+static char g_host[96], g_ant[64], g_chk_host[96] = PSKR_CHECK_HOST;
+static int g_port, g_chk_port = PSKR_CHECK_PORT, g_online;
 static const char *(*g_rcall)(void), *(*g_rgrid)(void);
 static uint32_t g_domain, g_seq;
 static int g_packets;
@@ -219,6 +220,11 @@ int pskr_add(const pskr_spot_t *s)
     snprintf(key, sizeof key, "%s|%d|%s", s->call, band_of(s->freq_hz), s->mode);
     int r = 0;
     pthread_mutex_lock(&g_lock);
+    if (!g_online) {                                           /* no connection: not kept for later */
+        ++g_st.dropped;
+        pthread_mutex_unlock(&g_lock);
+        return 2;
+    }
     int slot = -1, oldest = 0, recent = 0;
     size_t cl = strlen(s->call);
     for (int i = 0; i < g_nseen; ++i) {
@@ -238,6 +244,60 @@ int pskr_add(const pskr_spot_t *s)
     }
     pthread_mutex_unlock(&g_lock);
     return r;
+}
+
+/* the internet check: a TCP connection to pskreporter.info:443 within 5 s
+ * (needs working DNS, a route, and PSKReporter's site answering) */
+static int check_online(char *err, size_t en)
+{
+    char ps[8];
+    snprintf(ps, sizeof ps, "%d", g_chk_port);
+    struct addrinfo hint = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM}, *res;
+    int e = getaddrinfo(g_chk_host, ps, &hint, &res);
+    if (e) { snprintf(err, en, "%s: %s", g_chk_host, gai_strerror(e)); return 0; }
+    int ok = 0;
+    for (struct addrinfo *ai = res; ai && !ok; ai = ai->ai_next) {
+        int fd = socket(ai->ai_family, ai->ai_socktype, 0);
+        if (fd < 0) continue;
+        fcntl(fd, F_SETFL, O_NONBLOCK);
+        if (!connect(fd, ai->ai_addr, ai->ai_addrlen) || errno == EINPROGRESS) {
+            struct pollfd p = {.fd = fd, .events = POLLOUT};
+            int so = 0;
+            socklen_t sl = sizeof so;
+            ok = poll(&p, 1, 5000) == 1 && !getsockopt(fd, SOL_SOCKET, SO_ERROR, &so, &sl) && !so;
+        }
+        close(fd);
+    }
+    freeaddrinfo(res);
+    if (!ok) snprintf(err, en, "no connection to %s:%d", g_chk_host, g_chk_port);
+    return ok;
+}
+
+/* throw away whatever was collected (offline: nothing is kept for later) */
+static void discard(void)
+{
+    pthread_mutex_lock(&g_lock);
+    g_st.dropped += g_nq;
+    g_nq = 0;
+    g_st.queued = 0;
+    pthread_mutex_unlock(&g_lock);
+}
+
+static void do_check(void)
+{
+    char err[96] = "";
+    int on = check_online(err, sizeof err);
+    pthread_mutex_lock(&g_lock);
+    int was = g_online;
+    g_online = on;
+    g_st.online = on;
+    g_st.last_check = (double)time(NULL);
+    snprintf(g_st.last_error, sizeof g_st.last_error, "%s", on ? "" : err);
+    int n = g_nq;
+    pthread_mutex_unlock(&g_lock);
+    if (!on) discard();
+    if (on != was) qlog("psk", "PSKReporter: %s%s%s", on ? "online - collecting spots" : "offline", on ? "" : " - ", on ? "" : err);
+    if (!on && n) qlog("psk", "PSKReporter: %d spot%s discarded (offline)", n, n == 1 ? "" : "s");
 }
 
 static int send_dgram(const uint8_t *b, size_t n, char *err, size_t en)
@@ -292,41 +352,59 @@ static void flush(void)
         qlog("psk", "PSKReporter: %d spot%s sent (%zu bytes%s)", k, k == 1 ? "" : "s", len, tpl ? ", with record formats" : "");
     }
     pthread_mutex_lock(&g_lock);
-    /* sent ones leave the queue; on failure the rest wait, up to an hour */
-    memmove(g_q, g_q + done, sizeof *g_q * (g_nq - done));
-    g_nq -= done;
-    int kept = 0;
-    for (int i = 0; i < g_nq; ++i)
-        if (now - g_q[i].t <= KEEP_S) g_q[kept++] = g_q[i];
-        else ++g_st.dropped;
-    g_nq = kept;
+    /* sent ones leave the queue; if sending failed the rest are discarded
+     * (no backlog); spots heard while this ran stay for the next upload */
+    memmove(g_q, g_q + n, sizeof *g_q * (g_nq - n));
+    g_nq -= n;
+    g_st.dropped += n - done;
     g_st.queued = g_nq;
     g_st.sent += done;
     g_st.packets = g_packets;
     if (done) g_st.last_send = (double)now;
     snprintf(g_st.last_error, sizeof g_st.last_error, "%s", failed ? err : "");
     pthread_mutex_unlock(&g_lock);
-    if (failed) qlog("psk", "PSKReporter: %s - %d spot%s wait for the next try", err, g_nq, g_nq == 1 ? "" : "s");
+    if (failed) qlog("psk", "PSKReporter: %s - %d spot%s discarded", err, n - done, n - done == 1 ? "" : "s");
 }
 
 static void *thread_fn(void *arg)
 {
     (void)arg;
+    time_t next_check = 0, next_send = time(NULL) + PSKR_INTERVAL_S + rand() % 31;
     while (g_run) {
+        time_t now = time(NULL);
+        int kicked;
         pthread_mutex_lock(&g_lock);
-        struct timespec ts;
-        clock_gettime(CLOCK_REALTIME, &ts);
-        ts.tv_sec += PSKR_INTERVAL_S + rand() % 31;           /* 5 min plus a random delay, not clock-aligned */
-        while (g_run && !g_kick && pthread_cond_timedwait(&g_cond, &g_lock, &ts) != ETIMEDOUT) {}
+        kicked = g_kick;
         g_kick = 0;
         pthread_mutex_unlock(&g_lock);
-        flush();                                               /* also on the way out: nothing queued is lost */
+        if (kicked || now >= next_check) { do_check(); next_check = now + PSKR_CHECK_S; }   /* every 2 minutes */
+        if (kicked || now >= next_send) {                      /* every 5 minutes plus a random delay */
+            pthread_mutex_lock(&g_lock);
+            int on = g_online;
+            pthread_mutex_unlock(&g_lock);
+            if (on) flush(); else discard();
+            next_send = now + PSKR_INTERVAL_S + rand() % 31;
+        }
         pthread_mutex_lock(&g_lock);
-        ++g_done;                                              /* tells pskr_send_now it's done */
-        pthread_cond_broadcast(&g_cond);
+        if (kicked) { ++g_done; pthread_cond_broadcast(&g_cond); }   /* tells pskr_send_now it's done */
+        struct timespec ts = {.tv_sec = next_check < next_send ? next_check : next_send};
+        while (g_run && !g_kick && pthread_cond_timedwait(&g_cond, &g_lock, &ts) != ETIMEDOUT) {}
         pthread_mutex_unlock(&g_lock);
     }
     return NULL;
+}
+
+void pskr_set_check(const char *host, int port)
+{
+    snprintf(g_chk_host, sizeof g_chk_host, "%s", host);
+    g_chk_port = port;
+}
+
+void pskr_test_online(int online)
+{
+    pthread_mutex_lock(&g_lock);
+    g_online = g_st.online = online;
+    pthread_mutex_unlock(&g_lock);
 }
 
 void pskr_start(const char *host, int port, const char *(*rcall)(void), const char *(*rgrid)(void), const char *antenna)
@@ -344,9 +422,11 @@ void pskr_start(const char *host, int port, const char *(*rcall)(void), const ch
     g_seq = 0;
     g_packets = 0;
     g_last_templates = 0;
+    g_online = 0;                                          /* until the first check, straight away */
     g_run = 1;
     pthread_create(&g_thr, NULL, thread_fn, NULL);
-    qlog("psk", "PSKReporter uploads on: %s:%d, every %d s", g_host, g_port, PSKR_INTERVAL_S);
+    qlog("psk", "PSKReporter uploads on: %s:%d every %d s; internet checked every %d s; nothing kept while offline",
+         g_host, g_port, PSKR_INTERVAL_S, PSKR_CHECK_S);
 }
 
 void pskr_stop(void)
