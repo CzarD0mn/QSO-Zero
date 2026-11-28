@@ -11,6 +11,7 @@
 #include <unistd.h>
 #include <sys/stat.h>
 #include "core/app.h"
+#include "net/pskreporter.h"
 #include "dsp/ft8w.h"
 #include "dsp/js8_varicode.h"
 #include "ui/input.h"
@@ -339,6 +340,29 @@ int main(void)
         m.cfg.cq_only = 1; m.mode = MODE_FT8;
         rxline_t men = {.mode = MODE_FT8, .flags = LINE_MENTION};
         CHECK(line_shown(&m, &men), "CQ-only filter still shows lines with our call");
+    }
+
+    printf("[7c] PSKReporter spots: which modes, GHOSTNET excluded\n");
+    {
+        static app_t k;
+        app_init(&k, "/nonexistent", 0);
+        snprintf(k.cfg.callsign, sizeof k.cfg.callsign, "K1ABC");
+        k.dial_hz = 7074000;
+        k.cfg.pskreporter = 1; k.cfg.ghostnet = 0;
+        CHECK(app_psk_spot(&k, MODE_FT8, "CQ W1AW FN31", NULL, NULL, 1500.4f, -10, 1764340000) == 0, "FT8 CQ spotted");
+        CHECK(app_psk_spot(&k, MODE_FT4, "K1ABC W9XYZ -08", NULL, NULL, 900, -5, 1764340000) == 0, "FT4 reply spotted (the sender, W9XYZ)");
+        CHECK(app_psk_spot(&k, MODE_JS8, "N0XYZ: @HB HEARTBEAT EM48 ", NULL, NULL, 1200, -15, 1764340000) == 0, "JS8 heartbeat spotted");
+        CHECK(app_psk_spot(&k, MODE_WSPR, NULL, "G4ABC", "IO91", 1450, -24, 1764340000) == 0, "WSPR spot also goes to PSKReporter");
+        k.cfg.ghostnet = 1;
+        CHECK(app_psk_spot(&k, MODE_JS8, "N1XYZ: @HB HEARTBEAT FN42 ", NULL, NULL, 1200, -15, 1764340000) == -1, "JS8 on GHOSTNET: never reported");
+        CHECK(app_psk_spot(&k, MODE_FT8, "CQ N2XYZ FN20", NULL, NULL, 1500, -10, 1764340000) == 0, "GHOSTNET only affects JS8");
+        k.cfg.ghostnet = 0;
+        CHECK(app_psk_spot(&k, MODE_FT8, "W9XYZ K1ABC R-08", NULL, NULL, 1500, -10, 1764340000) == -1, "our own call is never spotted");
+        k.cfg.pskreporter = 0;
+        CHECK(app_psk_spot(&k, MODE_FT8, "CQ N3XYZ FN20", NULL, NULL, 1500, -10, 1764340000) == -1, "Spots to PSKReporter off: nothing queued");
+        pskr_stats_t ps;
+        pskr_get(&ps);
+        CHECK(ps.queued == 5, "5 spots waiting for the next datagram (%d)", ps.queued);
     }
 
     printf("[8] stereo sound cards: which channel is used\n");

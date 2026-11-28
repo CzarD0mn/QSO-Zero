@@ -21,6 +21,7 @@
 #include "dsp/wsprrx.h"
 #include "net/uplink.h"
 #include "net/logbook.h"
+#include "net/pskreporter.h"
 #include "fft/kiss_fftr.h"
 #include "gps/gps.h"
 #include "rig/rigctl.h"
@@ -140,6 +141,24 @@ void app_status(app_t *a, const char *fmt, ...)
     a->status_t0 = clk_mono();
     a->status_until = a->status_t0 + (over > 0 ? fmax(6.0, 2 * STATUS_PAUSE_S + over / STATUS_SCROLL_CPS + 1.0) : 6.0);
     a->dirty = 1;
+}
+
+/* A station heard: queue a PSKReporter spot (if turned on). FT8 / FT4 / JS8
+ * lines are parsed for the sender; JS8 on GHOSTNET is never reported. */
+int app_psk_spot(app_t *a, op_mode_t mode, const char *text, const char *call_in, const char *grid_in,
+                 float audio_hz, int snr, double utc)
+{
+    if (!a->cfg.pskreporter || (mode == MODE_JS8 && a->cfg.ghostnet)) return -1;
+    char call[16] = "", grid[8] = "";
+    if (call_in) { snprintf(call, sizeof call, "%s", call_in); snprintf(grid, sizeof grid, "%.4s", grid_in ? grid_in : ""); }
+    else if (mode == MODE_JS8 ? pskr_sender_js8(text, call, sizeof call, grid, sizeof grid)
+                              : pskr_sender_ft(text, call, sizeof call, grid, sizeof grid)) return -1;
+    if (!strcmp(call, a->cfg.callsign)) return -1;              /* ourselves */
+    pskr_spot_t s = {.freq_hz = a->dial_hz + (int64_t)lrintf(audio_hz), .snr = snr, .t = (long)utc};
+    snprintf(s.call, sizeof s.call, "%s", call);
+    snprintf(s.grid, sizeof s.grid, "%s", grid);
+    snprintf(s.mode, sizeof s.mode, "%s", mode_name(mode));
+    return pskr_add(&s);
 }
 
 int call_find(const char *text, const char *call, int from)
@@ -890,6 +909,7 @@ int app_init(app_t *a, const char *cfgpath, int hw)
         a->gps_ok = gps_start(a->cfg.gps_device, a->cfg.gps_baud, a->cfg.gps_latency_ms) == 0;
         if (a->cfg.wsprnet_upload) uplink_start(a->cfg.wsprnet_host, 443, 80, my_call, my_grid);
         logbook_start(logbook_conf_path(), a->cfg.log_path);   /* QRZ / Wavelog, only if set up */
+        pskr_start(a->cfg.pskreporter_host, a->cfg.pskreporter_port, my_call, my_grid, a->cfg.pskreporter_antenna);
     }
     /* Start in WSPR on 20 m: in the field you spot yourself first (beacon
      * with Ctrl+W, check wsprnet / the band) before calling anyone. With
@@ -916,6 +936,7 @@ void app_shutdown(app_t *a)
     if (g_hw) {
         uplink_stop();
         logbook_stop();
+        pskr_stop();
         rig_close();
         audio_close();
         gps_stop();
@@ -990,6 +1011,7 @@ static void ft_add_decodes(app_t *a, op_mode_t mode, double start, int odd, cons
         if (!strncmp(l.text, "CQ ", 3)) l.flags |= LINE_CQ;
         line_mark_call(a, &l);
         app_add_line(a, &l);
+        app_psk_spot(a, mode, l.text, NULL, NULL, l.freq, l.snr, start);
         seq_on_decode(a, &l);
         ++*added;
     }
@@ -1177,6 +1199,7 @@ static void *decode_thread(void *arg)
                 else snprintf(l.text, sizeof l.text, "%-7s %-6s %2ddBm dr%+d", sp[i].call, sp[i].grid, sp[i].dbm, sp[i].drift);
                 if (!strcmp(sp[i].call, a->cfg.callsign)) l.flags |= LINE_TOME;
                 app_add_line(a, &l);
+                if (strcmp(sp[i].call, "<...>")) app_psk_spot(a, MODE_WSPR, NULL, sp[i].call, sp[i].grid, sp[i].freq, sp[i].snr, start);
                 if (a->cfg.wsprnet_upload && strcmp(sp[i].call, "<...>")) {
                     uplink_spot_t u = {.utc = start, .dial_hz = a->dial_hz, .audio_hz = sp[i].freq, .snr = sp[i].snr,
                                        .drift = sp[i].drift, .dbm = sp[i].dbm, .dt = sp[i].dt};
@@ -1604,8 +1627,11 @@ static int handle_command(app_t *a, char *cmd)
         uplink_stats_t u;
         uplink_get(&u);
         uplink_check_now();
-        app_status(a, "wsprnet: %s, sent %d (https %d) dropped %d - checking now", u.online ? "online" : "offline",
-                   u.sent_https + u.sent_http, u.sent_https, u.dropped);
+        pskr_stats_t ps;
+        pskr_get(&ps);
+        app_status(a, "wsprnet: %s, sent %d (https %d) dropped %d - checking now.  PSKReporter: %s, %d sent, %d waiting%s%s",
+                   u.online ? "online" : "offline", u.sent_https + u.sent_http, u.sent_https, u.dropped,
+                   a->cfg.pskreporter ? "on" : "off", ps.sent, ps.queued, ps.last_error[0] ? " - " : "", ps.last_error);
     }
     else if (!strcmp(cmd, "/upload") || !strcmp(cmd, "/logbook")) {
         lb_stats_t s;

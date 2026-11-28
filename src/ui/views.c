@@ -431,7 +431,7 @@ enum { MI_MODE,
        MI_APRS, MI_APOS, MI_AMSG, MI_ASMS, MI_AMAIL,                                          /* JS8 APRS */
        MI_WRX, MI_WPWR, MI_WPCT,                                                              /* WSPR */
        MI_BAND, MI_QSY, MI_CALL, MI_GRID, MI_RADIO, MI_PORT, MI_BAUD, MI_AIN, MI_AINLVL, MI_AINMETER, MI_AOUT, MI_AOUTLVL, MI_ARESCAN, MI_TXL,
-       MI_AGRID, MI_TUNE, MI_SAVE, MI_QUIT, MI_COUNT };
+       MI_AGRID, MI_PSK, MI_TUNE, MI_SAVE, MI_QUIT, MI_COUNT };
 
 static int menu_visible(const app_t *a, int i)
 {
@@ -497,6 +497,7 @@ static void menu_value(app_t *a, int i, char *out)
                     if (mw >= 1000) sprintf(out, "%d dBm (%.0f W)", d, mw / 1000); else sprintf(out, "%d dBm (%.0f mW)", d, mw); } break;
     case MI_WPCT: sprintf(out, "%d%%", a->cfg.wspr_tx_pct); break;
     case MI_AGRID: strcpy(out, a->cfg.auto_grid ? "ON" : "off"); break;
+    case MI_PSK: strcpy(out, a->cfg.pskreporter ? "ON" : "off"); break;
     case MI_ARESCAN: strcpy(out, a->audio_ok ? "ENTER" : "ENTER  (no audio)"); break;
     case MI_AINLVL: case MI_AOUTLVL: {
         const mixer_level_t *m = i == MI_AINLVL ? &a->mix_in : &a->mix_out;
@@ -536,7 +537,7 @@ static const char *k_menu_names[MI_COUNT] = {
     [MI_WRX] = "WSPR receive", [MI_WPWR] = "WSPR power", [MI_WPCT] = "WSPR TX %",
     [MI_BAND] = "Band", [MI_QSY] = "Auto frequency", [MI_CALL] = "Callsign", [MI_GRID] = "Grid",
     [MI_RADIO] = "Radio", [MI_PORT] = "CAT port", [MI_BAUD] = "  CAT baud", [MI_AIN] = "Audio in", [MI_AINLVL] = "  In level", [MI_AINMETER] = "  In signal", [MI_AOUT] = "Audio out", [MI_AOUTLVL] = "  Out level", [MI_ARESCAN] = "Rescan audio",
-    [MI_TXL] = "TX audio level", [MI_AGRID] = "Grid from GPS", [MI_TUNE] = "Tune 10 s",
+    [MI_TXL] = "TX audio level", [MI_AGRID] = "Grid from GPS", [MI_PSK] = "Spots to PSKReporter", [MI_TUNE] = "Tune 10 s",
     [MI_SAVE] = "Save settings", [MI_QUIT] = "Quit"};
 
 /* Live receive-audio peak under "In level": green up to 70 %, yellow to
@@ -603,6 +604,7 @@ static void render_menu(app_t *a, surface_t *s, int sc_large)
                      : a->menu_sel == MI_TXL ? "QSO-Zero's own TX drive (on top of Out level)"
                      : (a->menu_sel == MI_CALL || a->menu_sel == MI_GRID || a->menu_sel == MI_INFO || a->menu_sel == MI_STATUS) ? "ENTER to edit"
                      : a->menu_sel == MI_QSY ? "tune the radio to each mode's frequency"
+                     : a->menu_sel == MI_PSK ? "stations you hear, every 5 min (not GHOSTNET)"
                      : a->menu_sel == MI_GHOST ? "JS8 on the GHOSTNET frequencies"
                      : a->menu_sel == MI_CQMOD ? "</> DX POTA SOTA QRP  ENTER: type your own"
                      : a->menu_sel == MI_APRS ? "relayed to APRS by JS8Call stations"
@@ -969,6 +971,7 @@ static void menu_change(app_t *a, int dir)
     }
     case MI_WPCT: a->cfg.wspr_tx_pct = (int)fmax(0, fmin(100, a->cfg.wspr_tx_pct + dir * 10)); break;
     case MI_AGRID: a->cfg.auto_grid = !a->cfg.auto_grid; break;
+    case MI_PSK: a->cfg.pskreporter = !a->cfg.pskreporter; break;
     case MI_GHOST: app_set_ghostnet(a, !a->cfg.ghostnet); break;
     case MI_AINLVL: app_audio_level(a, 1, dir * 5); break;
     case MI_AOUTLVL: app_audio_level(a, 0, dir * 5); break;

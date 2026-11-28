@@ -38,6 +38,9 @@ void config_defaults(config_t *c)
     c->audio_in_level = c->audio_out_level = -1;
     c->wsprnet_upload = 1;
     strcpy(c->wsprnet_host, "wsprnet.org");
+    c->pskreporter = 1;
+    strcpy(c->pskreporter_host, "report.pskreporter.info");
+    c->pskreporter_port = 4739;
 }
 
 const char *config_default_path(void)
@@ -88,6 +91,8 @@ int config_load(config_t *c, const char *path)
         INT("ghostnet", ghostnet); STR("cq_mod", cq_mod); INT("cq_only", cq_only); INT("js8_autoreply", js8_autoreply); INT("js8_hb_ack", js8_hb_ack);
         STR("js8_info", js8_info); STR("js8_status", js8_status); STR("inbox_path", inbox_path);
         INT("wspr_rx", wspr_rx); INT("wsprnet_upload", wsprnet_upload); STR("wsprnet_host", wsprnet_host);
+        INT("pskreporter", pskreporter); STR("pskreporter_host", pskreporter_host); INT("pskreporter_port", pskreporter_port);
+        STR("pskreporter_antenna", pskreporter_antenna);
     }
     fclose(f);
     for (char *p = c->callsign; *p; ++p) *p = (char)toupper((unsigned char)*p);
@@ -139,6 +144,14 @@ int config_save(const config_t *c, const char *path)
         if (strcmp(c->inbox_path, def.inbox_path)) fprintf(f, "inbox_path = %s\n", c->inbox_path);
     }
     fprintf(f, "wsprnet_upload = %d\nwsprnet_host = %s\n", c->wsprnet_upload, c->wsprnet_host);
+    fprintf(f, "\n# PSKReporter: FT8 / FT4 / JS8 (not GHOSTNET) / WSPR stations heard, sent every 5 min when online\n"
+               "pskreporter = %d\npskreporter_antenna = %s\n", c->pskreporter, c->pskreporter_antenna);
+    {   /* only a custom server is saved */
+        config_t def;
+        config_defaults(&def);
+        if (strcmp(c->pskreporter_host, def.pskreporter_host)) fprintf(f, "pskreporter_host = %s\n", c->pskreporter_host);
+        if (c->pskreporter_port != def.pskreporter_port) fprintf(f, "pskreporter_port = %d\n", c->pskreporter_port);
+    }
     fprintf(f, "\n# sound card levels in %% (-1 = leave as they are); set in Setup\naudio_in_level = %d\naudio_out_level = %d\n",
             c->audio_in_level, c->audio_out_level);
     fprintf(f, "\n# auto_qsy: tune the radio to each mode's standard frequency automatically\nauto_qsy = %d\nbands = %s\n",

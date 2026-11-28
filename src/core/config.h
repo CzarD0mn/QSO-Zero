@@ -41,6 +41,10 @@ typedef struct {
     int  wspr_rx;            /* decode WSPR in receive slots */
     int  wsprnet_upload;     /* upload WSPR spots when online (checked every 5 min) */
     char wsprnet_host[64];
+    int  pskreporter;        /* send FT8 / FT4 / JS8 / WSPR reception reports to PSKReporter */
+    char pskreporter_host[64];
+    int  pskreporter_port;
+    char pskreporter_antenna[64];   /* optional, shown on PSKReporter */
 } config_t;
 
 void config_defaults(config_t *c);

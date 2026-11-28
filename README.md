@@ -11,9 +11,10 @@ A pocket FT8 / FT4 / JS8 / WSPR station for the **M5Stack Cardputer Zero**, buil
 
 ## What it does
 
-* **FT8 and FT4:** decode, call CQ, answer stations, and run the whole QSO automatically (report, R-report, RR73, 73). Each QSO is logged to an ADIF file, and can optionally be uploaded to QRZ Logbook and Wavelog.
+* **FT8 and FT4:** decode, call CQ, answer stations, and run the whole QSO automatically (report, R-report, RR73, 73). Each QSO is logged to an ADIF file, and can optionally be uploaded to QRZ Logbook and Wavelog. Stations you hear are reported to PSKReporter.
+* **Spots:** FT8, FT4, JS8 and WSPR stations you hear go to PSKReporter every 5 minutes when you're online (JS8 on GHOSTNET is never reported). Turn it off in Setup.
 * **JS8:** a native port of JS8Call that works with JS8Call stations. All four speeds, heartbeats, directed messages, free text, optional automatic replies, GHOSTNET and APRS messaging.
-* **WSPR:** beacon to see how far you're heard, and decode other beacons with distance to each one. Spots upload to wsprnet when you're online.
+* **WSPR:** beacon to see how far you're heard, and decode other beacons with distance to each one. Spots upload to wsprnet and PSKReporter when you're online.
 * **Rig control:** puts the radio on the right frequency and in USB-Digital mode, and keys PTT over CAT.
 * **GPS time and grid** from the LoRa/GPS Cap, so it works with no internet.
 * **HDMI:** switches to a large layout when a monitor is plugged in.
@@ -207,7 +208,7 @@ Then add the radio's `/dev/serial/by-id` names and `/proc/asound` listing to `te
 * **FT8 and FT4:** over-the-air round trips.
 * **WSPR:** symbols identical to JTEncode, and 5/5 copy down to −28 dB.
 * **Real time:** decoding through the live audio path, the early decode pass, and a full auto-sequenced QSO.
-* **App behaviour:** keyboard handling with the Cardputer Zero's real keymap, the CQ filter, the radio frequency and mode commands against a fake rigctld, sound card detection from real device listings, wsprnet upload, QRZ / Wavelog uploads against a fake server, and log rotation.
+* **App behaviour:** keyboard handling with the Cardputer Zero's real keymap, the CQ filter, the radio frequency and mode commands against a fake rigctld, sound card detection from real device listings, wsprnet upload, PSKReporter datagrams checked byte for byte, QRZ / Wavelog uploads against a fake server, and log rotation.
 
 `qso-zero --bench` times every decoder on the device itself. On the Cardputer Zero, an FT8 decode of a busy band takes about 400 ms.
 
@@ -226,7 +227,6 @@ The other radios in the [supported list](#supported-radios), including the Icom 
 
 ## Known limits
 
-* No PSKReporter upload yet (WSPR spots go to wsprnet).
 * The FT8 decoder (ft8_lib) is about 2–3 dB less sensitive than WSJT-X.
 * JS8 relays (`>`), `MSG TO:` store-and-forward and `QUERY MSG` retrieval are not automated.
 * Holding an arrow key doesn't repeat; press it once per step.

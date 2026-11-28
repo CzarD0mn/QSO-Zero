@@ -291,7 +291,10 @@ void js8_assemble(app_t *a, const char frame[13], int bits, int snr, float freq,
         size_t fl = (size_t)(colon - l->text);
         if (fl < sizeof from && fl > 0) { memcpy(from, l->text, fl); from[fl] = 0; js8_heard(a, from, snr, utc); }
     }
-    if (bits & JS8_TX_LAST) js8_auto_on_message(a, l);
+    if (bits & JS8_TX_LAST) {
+        app_psk_spot(a, MODE_JS8, l->text, NULL, NULL, l->freq, l->snr, utc);   /* whole message: grid known */
+        js8_auto_on_message(a, l);
+    }
 }
 
 /* ------------------------------------------------------------------ */

@@ -12,6 +12,7 @@ This guide covers setting QSO-Zero up the first time, how commands work, and wha
 * [JS8](#js8)
 * [WSPR](#wspr)
 * [Radio, frequencies and audio](#radio-frequencies-and-audio)
+* [Spots to PSKReporter](#spots-to-pskreporter)
 * [Uploading the log to QRZ and Wavelog](#uploading-the-log-to-qrz-and-wavelog)
 * [Saving settings](#saving-settings)
 * [Logs and troubleshooting](#logs-and-troubleshooting)
@@ -152,7 +153,7 @@ Anything you type on the main screen is sent as a message in the current mode, *
 | `/baud` | `/baud 9600` | CAT baud rate: 4800, 9600, 19200, 38400, 57600, 115200 or `auto` (the radio's usual rate) |
 | `/ain`, `/aout` | `/ain plughw:CARD=Device,DEV=0` | sound card for receive / transmit (`auto` for automatic) |
 | `/rescan` | `/rescan` | look for sound cards again and reconnect |
-| `/net` | `/net` | check the internet now and send any waiting WSPR spots |
+| `/net` | `/net` | check the internet now, send any waiting WSPR spots, and show what has gone to PSKReporter |
 | `/upload` | `/upload` | upload waiting QSOs to QRZ / Wavelog now and show what has been sent (if set up) |
 | `/save` | `/save` | save settings |
 | `/help` | `/help` | help screen |
@@ -315,14 +316,14 @@ WSPR is a beacon mode: you send your callsign, grid and power every few minutes,
 * **Beacon on / off:** ctrl+W or `/wspr`. It transmits in 2-minute slots, in **WSPR TX %** of them (20% by default, about one in five).
 * **Power:** Setup › **WSPR power** or `/pwr 37`. This is the power you *report*, in dBm (37 dBm = 5 W, 30 = 1 W, 23 = 200 mW). Set it to what the radio actually puts out.
 * **Receive:** Setup › **WSPR receive**. Spots show callsign, grid, power, distance from you and drift.
-* **Uploads:** when the Zero is online, spots go to wsprnet.org every 5 minutes. With no internet they're dropped rather than saved up. `/net` checks now.
+* **Uploads:** when the Zero is online, spots go to wsprnet.org every 5 minutes. With no internet they're dropped rather than saved up. `/net` checks now. WSPR spots also go to PSKReporter (see [Spots to PSKReporter](#spots-to-pskreporter)).
 * **Callsign:** WSPR needs a plain callsign (no `/P` or prefixes), and it must be set; spots are never sent as N0CALL.
 
 | Command | Example | What it does |
 |---|---|---|
 | `/wspr` | `/wspr` | beacon on / off (same as ctrl+W) |
 | `/pwr` | `/pwr 23` | reported power in dBm, rounded to a WSPR value (0, 3, 7, 10, 13 … 60) |
-| `/net` | `/net` | check wsprnet now |
+| `/net` | `/net` | check wsprnet now, and show PSKReporter's count |
 
 ---
 
@@ -389,6 +390,22 @@ Some sound cards have no level controls for Linux to adjust: the QRP Labs QMX, f
 Stereo sound cards such as the QMX's are handled automatically: QSO-Zero records both channels and uses one, and the activity log shows each channel's level when receiving starts.
 
 ![Setup audio](docs/screenshots/setup_audio.png)
+
+---
+
+## Spots to PSKReporter
+
+Every station you decode in **FT8**, **FT4**, **JS8** and **WSPR** is reported to [PSKReporter](https://pskreporter.info), so you (and they) can see on its map who you're hearing. WSPR spots go to both wsprnet.org and PSKReporter; the other modes go only to PSKReporter.
+
+* It's on by default. Turn it off with Setup › **Spots to PSKReporter**, then Save settings.
+* **JS8 on GHOSTNET is never reported**, even with this on.
+* Each report has the station's callsign, their grid when the message carries it (a CQ, a heartbeat, a GRID answer, a WSPR beacon), the frequency (dial plus audio offset), the SNR, the mode and the time, plus your callsign and grid.
+* Reports go out every 5 minutes, as PSKReporter asks. A station is reported once an hour on each band and mode, and never twice within 5 minutes.
+* With no internet, spots wait up to an hour and are then dropped. Your own callsign is never reported, and nothing is sent until you've set a callsign.
+* `/net` shows how many spots have been sent and how many are waiting. The activity log has a `[psk]` line for each datagram.
+* Optional, in `~/.config/qso-zero.conf`: `pskreporter_antenna = EFHW 40m` adds an antenna description to your reports.
+
+To check it's working, search for your callsign as the **receiver** on pskreporter.info a few minutes after decoding some stations.
 
 ---
 

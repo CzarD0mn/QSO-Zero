@@ -197,6 +197,9 @@ void app_add_line(app_t *a, const rxline_t *l);
 /* our callsign as a whole word in text, searching from offset `from`: the
  * offset, or -1. Also finds <CALL> (FT8 hashed), CALL/P and VE3/CALL. */
 int  call_find(const char *text, const char *call, int from);
+/* queue a PSKReporter spot: parse text (FT8/FT4/JS8) or use call/grid (WSPR) */
+int  app_psk_spot(app_t *a, op_mode_t mode, const char *text, const char *call, const char *grid,
+                  float audio_hz, int snr, double utc);
 /* set LINE_TOME (the message is addressed to us) or LINE_MENTION (our call
  * appears elsewhere in it) on a received FT8/FT4/JS8 line */
 void line_mark_call(const app_t *a, rxline_t *l);
