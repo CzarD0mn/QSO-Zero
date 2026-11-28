@@ -304,6 +304,43 @@ int main(void)
         CHECK(line_shown(&c, &j), "JS8 is never filtered");
     }
 
+    printf("[7b] our callsign in decodes: addressed to us, or mentioned\n");
+    {
+        static app_t m;
+        app_init(&m, "/nonexistent", 0);
+        snprintf(m.cfg.callsign, sizeof m.cfg.callsign, "K1ABC");
+        const struct { int mode; const char *t; int want; } T[] = {
+            {MODE_FT8, "K1ABC W9XYZ -08", LINE_TOME},          {MODE_FT4, "K1ABC W9XYZ RR73", LINE_TOME},
+            {MODE_FT8, "<K1ABC> W9XYZ/P R-12", LINE_TOME},     {MODE_FT8, "K1ABC/P W9XYZ 73", LINE_TOME},
+            {MODE_FT8, "VE3/K1ABC W9XYZ -05", LINE_TOME},      {MODE_FT8, "W9XYZ K1ABC -10", LINE_MENTION},
+            {MODE_FT8, "CQ W1AW FN31", 0},                     {MODE_FT8, "K1ABCD W9XYZ -03", 0},
+            {MODE_FT8, "AK1ABC W9XYZ -03", 0},                 {MODE_JS8, "W9XYZ: K1ABC SNR -12", LINE_TOME},
+            {MODE_JS8, "W9XYZ: K1ABC? ", LINE_TOME},           {MODE_JS8, "W9XYZ: @ALLCALL HEARING K1ABC N0XYZ", LINE_MENTION},
+            {MODE_JS8, "W9XYZ: N0XYZ MSG TO:K1ABC HELLO", LINE_MENTION}, {MODE_JS8, "W9XYZ: N0XYZ HELLO", 0}};
+        int ok = 1;
+        for (size_t i = 0; i < sizeof T / sizeof *T; ++i) {
+            rxline_t l = {.mode = T[i].mode};
+            snprintf(l.text, sizeof l.text, "%s", T[i].t);
+            line_mark_call(&m, &l);
+            int got = l.flags & (LINE_TOME | LINE_MENTION);
+            if (got != T[i].want) { ok = 0; printf("        \"%s\": got %d want %d\n", T[i].t, got, T[i].want); }
+        }
+        CHECK(ok, "FT8/FT4/JS8: to us (incl. <K1ABC>, K1ABC/P, VE3/K1ABC), mentioned, and look-alikes ignored");
+        rxline_t tx = {.mode = MODE_FT8, .flags = LINE_TX};
+        snprintf(tx.text, sizeof tx.text, "W9XYZ K1ABC R-08");
+        line_mark_call(&m, &tx);
+        CHECK(!(tx.flags & (LINE_TOME | LINE_MENTION)), "our own transmissions are not highlighted");
+        snprintf(m.cfg.callsign, sizeof m.cfg.callsign, "N0CALL");
+        rxline_t d = {.mode = MODE_FT8};
+        snprintf(d.text, sizeof d.text, "N0CALL W9XYZ -01");
+        line_mark_call(&m, &d);
+        CHECK(!(d.flags & (LINE_TOME | LINE_MENTION)), "no highlighting before a callsign is set (N0CALL)");
+        CHECK(call_find("W9XYZ: K1ABC K1ABC", "K1ABC", 0) == 7 && call_find("W9XYZ: K1ABC K1ABC", "K1ABC", 8) == 13, "every occurrence found (for the yellow tags)");
+        m.cfg.cq_only = 1; m.mode = MODE_FT8;
+        rxline_t men = {.mode = MODE_FT8, .flags = LINE_MENTION};
+        CHECK(line_shown(&m, &men), "CQ-only filter still shows lines with our call");
+    }
+
     printf("[8] stereo sound cards: which channel is used\n");
     CHECK(audio_pick_channel(1.0, 1.0) == 0, "both channels equal (QMX: right = inverted left) -> left");
     CHECK(audio_pick_channel(0.0, 0.0) == 0, "silence -> left");

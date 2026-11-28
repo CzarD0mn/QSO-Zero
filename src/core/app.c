@@ -142,6 +142,33 @@ void app_status(app_t *a, const char *fmt, ...)
     a->dirty = 1;
 }
 
+int call_find(const char *text, const char *call, int from)
+{
+    size_t cl = strlen(call);
+    if (cl < 3 || !strcmp(call, "N0CALL") || from < 0 || (size_t)from > strlen(text)) return -1;
+    for (const char *p = text + from; (p = strstr(p, call)); ++p) {
+        char b = p == text ? ' ' : p[-1], e = p[cl] ? p[cl] : ' ';
+        if (strchr(" <:@,/", b) && strchr(" >:,/?", e)) return (int)(p - text);
+    }
+    return -1;
+}
+
+void line_mark_call(const app_t *a, rxline_t *l)
+{
+    if (l->flags & (LINE_TX | LINE_SYS)) return;
+    const char *t = l->text, *call = a->cfg.callsign;
+    if (call_find(t, call, 0) < 0) return;
+    /* the addressee: the first word (FT8 / FT4), or the first word after
+     * "FROM:" (JS8) */
+    int start = 0;
+    const char *colon = l->mode == MODE_JS8 ? strchr(t, ':') : NULL;
+    if (colon) { start = (int)(colon - t) + 1; while (t[start] == ' ') ++start; }
+    int end = start + (int)strcspn(t + start, " ");
+    int p = call_find(t, call, start);
+    if (p >= start && p < end) l->flags |= LINE_TOME;
+    else l->flags |= LINE_MENTION;
+}
+
 void app_add_line(app_t *a, const rxline_t *l)
 {
     if (a->nlines == MAX_LINES) {
@@ -961,8 +988,7 @@ static void ft_add_decodes(app_t *a, op_mode_t mode, double start, int odd, cons
         rxline_t l = {.utc = start, .snr = d[i].snr, .dt = d[i].dt, .freq = d[i].freq, .mode = mode, .slot_odd = odd};
         snprintf(l.text, sizeof l.text, "%s", d[i].text);
         if (!strncmp(l.text, "CQ ", 3)) l.flags |= LINE_CQ;
-        size_t cl = strlen(a->cfg.callsign);
-        if (!strncmp(l.text, a->cfg.callsign, cl) && l.text[cl] == ' ') l.flags |= LINE_TOME;
+        line_mark_call(a, &l);
         app_add_line(a, &l);
         seq_on_decode(a, &l);
         ++*added;

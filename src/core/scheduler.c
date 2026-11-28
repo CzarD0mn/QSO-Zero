@@ -285,11 +285,8 @@ void js8_assemble(app_t *a, const char frame[13], int bits, int snr, float freq,
     }
     rxline_t *l = &a->lines[idx];
     const char *colon = strchr(l->text, ':');
-    size_t cl = strlen(a->cfg.callsign);
+    line_mark_call(a, l);                                /* to us, or our call mentioned */
     if (colon) {
-        const char *p = colon + 1;
-        while (*p == ' ') ++p;
-        if (!strncmp(p, a->cfg.callsign, cl) && (p[cl] == ' ' || p[cl] == 0)) l->flags |= LINE_TOME;
         char from[16] = "";
         size_t fl = (size_t)(colon - l->text);
         if (fl < sizeof from && fl > 0) { memcpy(from, l->text, fl); from[fl] = 0; js8_heard(a, from, snr, utc); }

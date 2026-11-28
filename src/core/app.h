@@ -20,6 +20,7 @@ static inline int mode_is_ft(op_mode_t m) { return m == MODE_FT8 || m == MODE_FT
 #define LINE_PARTIAL 0x08
 #define LINE_HB      0x10
 #define LINE_SYS     0x20
+#define LINE_MENTION 0x40   /* our callsign somewhere in the line, not as the addressee */
 
 typedef struct {
     double    utc;
@@ -149,7 +150,7 @@ typedef struct app {
 static inline int line_shown(const app_t *a, const rxline_t *l)
 {
     if (!a->cfg.cq_only || !mode_is_ft(a->mode) || !mode_is_ft(l->mode)) return 1;
-    return (l->flags & (LINE_CQ | LINE_TOME | LINE_TX | LINE_SYS)) != 0;
+    return (l->flags & (LINE_CQ | LINE_TOME | LINE_MENTION | LINE_TX | LINE_SYS)) != 0;
 }
 
 typedef struct { const char *name; int64_t ft8, js8, wspr, lo, hi, ft4; } band_t;   /* ft4 0 = none on that band */
@@ -193,6 +194,12 @@ int  band_from_freq(int64_t hz);            /* band index, -1 outside the ham ba
 unsigned app_bands(const app_t *a);         /* usable band bits */
 void app_status(app_t *a, const char *fmt, ...);
 void app_add_line(app_t *a, const rxline_t *l);
+/* our callsign as a whole word in text, searching from offset `from`: the
+ * offset, or -1. Also finds <CALL> (FT8 hashed), CALL/P and VE3/CALL. */
+int  call_find(const char *text, const char *call, int from);
+/* set LINE_TOME (the message is addressed to us) or LINE_MENTION (our call
+ * appears elsewhere in it) on a received FT8/FT4/JS8 line */
+void line_mark_call(const app_t *a, rxline_t *l);
 
 /* audio callback (12 kHz) */
 void app_audio_in(const int16_t *pcm, int n, double utc_first, void *user);

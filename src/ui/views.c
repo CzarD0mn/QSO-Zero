@@ -135,12 +135,21 @@ static int wrap_rows(const char *t, int room, int maxrows)
     return rows ? rows : 1;
 }
 
-static int draw_wrapped(surface_t *s, int x, int y, const char *t, int room, int maxrows, uint16_t c)
+/* hl: our callsign, drawn as a yellow tag wherever it appears (NULL = none) */
+static int draw_wrapped(surface_t *s, int x, int y, const char *t, int room, int maxrows, uint16_t c, const char *hl)
 {
-    int rows = 0;
+    const char *t0 = t;
+    int rows = 0, hp[8], nh = 0, hlen = hl ? (int)strlen(hl) : 0;
+    for (int p = hl ? call_find(t0, hl, 0) : -1; p >= 0 && nh < 8; p = call_find(t0, hl, p + 1)) hp[nh++] = p;
     while (*t && rows < maxrows) {
-        int n = wrap_len(t, room);
-        gfx_text_n(s, x, y + rows * FONT_H, t, n, c, 1);
+        int n = wrap_len(t, room), off = (int)(t - t0), yy = y + rows * FONT_H;
+        gfx_text_n(s, x, yy, t, n, c, 1);
+        for (int k = 0; k < nh; ++k) {                    /* the part of each callsign on this row */
+            int a0 = hp[k] > off ? hp[k] : off, a1 = hp[k] + hlen < off + n ? hp[k] + hlen : off + n;
+            if (a1 <= a0) continue;
+            gfx_fill(s, x + (a0 - off) * FONT_W - 1, yy - 1, (a1 - a0) * FONT_W + 2, FONT_H, C_SUN);
+            gfx_text_n(s, x + (a0 - off) * FONT_W, yy, t0 + a0, a1 - a0, C_BG, 1);
+        }
         t += n;
         while (*t == ' ') ++t;
         ++rows;
@@ -183,7 +192,11 @@ static void draw_list(app_t *a, surface_t *s, int x, int y, int w, int rows, int
         int nr = wrap_rows(l->text, room, 4);
         if (yy + nr * FONT_H > y + rows * FONT_H) nr = (y + rows * FONT_H - yy) / FONT_H;
         if (nr <= 0) break;
-        if (i == a->sel) {
+        int tome = (l->flags & LINE_TOME) && !(l->flags & (LINE_TX | LINE_SYS));
+        if (tome) {                                       /* addressed to us: a solid yellow bar */
+            gfx_fill(s, x, yy - 1, w, FONT_H * nr, i == a->sel ? C_ORANGE : C_SUN);
+            if (i == a->sel) { gfx_vline(s, x, yy - 1, FONT_H * nr, C_CYAN); gfx_vline(s, x + 1, yy - 1, FONT_H * nr, C_CYAN); }
+        } else if (i == a->sel) {
             gfx_fill(s, x, yy - 1, w, FONT_H * nr, C_PANEL2);
             gfx_vline(s, x, yy - 1, FONT_H * nr, C_CYAN);
         }
@@ -199,8 +212,9 @@ static void draw_list(app_t *a, surface_t *s, int x, int y, int w, int rows, int
             else if (l->flags & LINE_SYS) snprintf(pre, sizeof pre, " **      ");
             else snprintf(pre, sizeof pre, "%+3d %4.0f ", l->snr, l->freq);
         }
-        gfx_text(s, x + 2, yy, pre, (l->flags & LINE_TX) ? C_MAGENTA : C_FAINT, 1);
-        draw_wrapped(s, x + 2 + prew * FONT_W, yy, l->text, room, nr, line_color(l));
+        gfx_text(s, x + 2, yy, pre, tome ? C_BG : (l->flags & LINE_TX) ? C_MAGENTA : C_FAINT, 1);
+        draw_wrapped(s, x + 2 + prew * FONT_W, yy, l->text, room, nr, tome ? C_BG : line_color(l),
+                     (l->flags & LINE_MENTION) && !tome ? a->cfg.callsign : NULL);
         yy += nr * FONT_H;
     }
 }
@@ -640,7 +654,7 @@ static void render_tools(app_t *a, surface_t *s, int big)
         snprintf(b, sizeof b, "CAT %s   audio in %s  out %s", p, a->audio_in_dev[0] ? a->audio_in_dev : "-", a->audio_out_dev[0] ? a->audio_out_dev : "-");
         gfx_text_n(s, 4, y, b, s->w / FONT_W - 1, C_TEXT, 1); y += 10;
     }
-    if (s->h > 200) y += draw_wrapped(s, 4, y, a->radio->notes, s->w / FONT_W - 1, 3, C_DIM) * FONT_H + 4;   /* room on HDMI only */
+    if (s->h > 200) y += draw_wrapped(s, 4, y, a->radio->notes, s->w / FONT_W - 1, 3, C_DIM, NULL) * FONT_H + 4;   /* room on HDMI only */
     {
         const batt_t *bt = &a->batt.now;
         if (bt->present) {

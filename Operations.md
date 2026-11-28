@@ -69,7 +69,7 @@ Press **esc** to go back to the main screen. QSO-Zero starts in **WSPR on 20 m**
 
 * **Header:** mode chip (FT8, FT4, JS8, WSPR), extra chips (JS8 speed, **GN** for GHOSTNET, **A** for JS8 auto-reply, **CQ** for the CQ-only filter), band and dial frequency, battery, clock source (**GPS** or **SYS**) and UTC. **TX** shows while transmitting.
 * **Waterfall:** the 0–3000 Hz audio passband. The cyan marker on top is your RX/TX offset.
-* **Decode list:** SNR, audio frequency and message. **Cyan:** CQ calls. **Yellow:** messages to you. **Red, marked TX:** your own transmissions. **White:** everything else.
+* **Decode list:** SNR, audio frequency and message. **Cyan:** CQ calls. **Yellow bar:** messages to you (FT8 / FT4 / JS8, including `<K1ABC>` and portable forms like `K1ABC/P`). **Yellow tag on your callsign:** your call appears elsewhere in a message, for example `W1AW: @ALLCALL HEARING K1ABC`. **Red, marked TX:** your own transmissions. **White:** everything else.
 * **Status / input line:** messages from QSO-Zero, or what you're typing.
 
 ---
@@ -189,7 +189,7 @@ W1AW K1ABC 73               QSO-Zero signs off and logs the QSO  ← automatic
 
 **Logging.** The QSO is logged when you send RR73 or 73, to `~/qso-zero/qso-zero.adi`. The file is standard ADIF: import it into your logbook or LoTW software. FT4 is logged as `MFSK` with submode `FT4`.
 
-**Messages to you outside a QSO** are shown in yellow but not answered automatically. Select one and press Enter to answer.
+**Messages to you outside a QSO** are shown on a yellow bar but not answered automatically. Select one and press Enter to answer.
 
 ### Messages you can type
 
