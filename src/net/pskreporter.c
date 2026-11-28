@@ -288,7 +288,7 @@ static void do_check(void)
     char err[96] = "";
     int on = check_online(err, sizeof err);
     pthread_mutex_lock(&g_lock);
-    int was = g_online;
+    int was = g_st.last_check > 0 ? g_online : -1;          /* -1: the first check, always logged */
     g_online = on;
     g_st.online = on;
     g_st.last_check = (double)time(NULL);
@@ -296,7 +296,10 @@ static void do_check(void)
     int n = g_nq;
     pthread_mutex_unlock(&g_lock);
     if (!on) discard();
-    if (on != was) qlog("psk", "PSKReporter: %s%s%s", on ? "online - collecting spots" : "offline", on ? "" : " - ", on ? "" : err);
+    if (on != was) {
+        if (on) qlog("psk", "PSKReporter: online - collecting spots");
+        else qlog("psk", "PSKReporter: offline (%s) - nothing collected until a check finds the internet (every %d s)", err, PSKR_CHECK_S);
+    }
     if (!on && n) qlog("psk", "PSKReporter: %d spot%s discarded (offline)", n, n == 1 ? "" : "s");
 }
 
@@ -423,6 +426,10 @@ void pskr_start(const char *host, int port, const char *(*rcall)(void), const ch
     g_packets = 0;
     g_last_templates = 0;
     g_online = 0;                                          /* until the first check, straight away */
+    pthread_mutex_lock(&g_lock);
+    memset(&g_st, 0, sizeof g_st);                         /* a fresh start: the first check is logged */
+    g_nq = 0;
+    pthread_mutex_unlock(&g_lock);
     g_run = 1;
     pthread_create(&g_thr, NULL, thread_fn, NULL);
     qlog("psk", "PSKReporter uploads on: %s:%d every %d s; internet checked every %d s; nothing kept while offline",

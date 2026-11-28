@@ -15,6 +15,7 @@
 #include <time.h>
 #include <unistd.h>
 #include "net/pskreporter.h"
+#include "core/log.h"
 
 static int fails;
 #define CHECK(c, ...) do { int ok_ = (c); printf(ok_ ? "  ok    " : "  FAIL  "); printf(__VA_ARGS__); printf("\n"); if (!ok_) ++fails; } while (0)
@@ -234,6 +235,23 @@ int main(void)
         pskr_stop();
         close(chk);
         close(srv);
+    }
+    printf("[4] starting with no internet: the log says so\n");
+    {
+        if (log_open("/tmp/qz_psk_test.log")) { printf("  FAIL  cannot open test log\n"); return 1; }
+        pskr_set_check("127.0.0.1", 1);                       /* nothing listens on port 1 */
+        pskr_start("127.0.0.1", 9, rc, rg, NULL);
+        pskr_stats_t st = {0};
+        for (int i = 0; i < 50; ++i) { pskr_get(&st); if (st.last_check > 0) break; usleep(100000); }
+        pskr_stop();
+        log_close();
+        FILE *f = fopen("/tmp/qz_psk_test.log", "r");
+        char line[300], found[300] = "";
+        while (f && fgets(line, sizeof line, f)) if (strstr(line, "PSKReporter: offline")) snprintf(found, sizeof found, "%s", line);
+        if (f) fclose(f);
+        found[strcspn(found, "\n")] = 0;
+        CHECK(!st.online && found[0], "first check offline is logged: %s", strstr(found, "[psk]") ? strstr(found, "[psk]") : "(missing)");
+        remove("/tmp/qz_psk_test.log");
     }
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails != 0;
