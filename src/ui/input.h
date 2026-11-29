@@ -6,7 +6,8 @@ enum {
     K_NONE = 0, K_CHAR, K_ENTER, K_BKSP, K_TAB, K_ESC, K_UP, K_DOWN, K_LEFT, K_RIGHT,
     K_PGUP, K_PGDN, K_DEL, K_HOME, K_END, K_F1, K_F2, K_F3, K_F4, K_F5,
     K_ESC_HOLDING,   /* ESC went down: show "Hold ESC to exit" */
-    K_ESC_HOLD       /* ESC held for ESC_HOLD_S: exit to the launcher */
+    K_ESC_HOLD,      /* ESC held for ESC_HOLD_S: exit to the launcher */
+    K_CLICK          /* mouse (uConsole window): left click at x, y; clicks = 2 for a double-click */
 };
 
 /* CardputerZero launcher convention: short ESC = back, hold ESC = exit.
@@ -17,7 +18,7 @@ enum {
 #define MOD_ALT   4
 #define MOD_FN    8
 
-typedef struct { int key; int ch; int mods; } keyev_t;
+typedef struct { int key; int ch; int mods; int x, y, clicks; } keyev_t;   /* x / y / clicks: K_CLICK only */
 
 int  input_open(const char *dev);      /* "auto" = every keyboard-like device */
 void input_close(void);

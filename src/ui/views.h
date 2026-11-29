@@ -7,6 +7,8 @@
 
 #define LARGE_W 640
 #define LARGE_H 360
+/* the decode line drawn at surface position x, y in the last frame, or -1 */
+int ui_line_at(int x, int y);
 
 void ui_render(app_t *a, surface_t *s);     /* picks layout from surface size */
 void ui_key(app_t *a, const keyev_t *k);

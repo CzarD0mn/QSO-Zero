@@ -176,6 +176,8 @@ void fb_present(fb_t *fb, const surface_t *s)
 #define EV_KEYDOWN 0x300u
 #define EV_KEYUP 0x301u
 #define EV_TEXT 0x303u
+#define EV_MOUSEDOWN 0x401u
+#define EV_WHEEL 0x403u
 #define K_SDL(x) (0x40000000 | (x))
 
 static int g_redraw, g_toggle_fs;
@@ -197,6 +199,21 @@ int sdlwin_translate(const uint8_t *e, keyev_t *ev, int *quit)
         if ((unsigned char)t[0] < 0x20 || (unsigned char)t[0] > 0x7E || t[1]) return 0;   /* ASCII, one at a time */
         ev->key = K_CHAR;
         ev->ch = t[0];
+        return 1;
+    }
+    if (type == EV_MOUSEDOWN) {                          /* already in layout coordinates (logical size) */
+        int32_t x, y;
+        memcpy(&x, e + 20, 4);
+        memcpy(&y, e + 24, 4);
+        if (e[16] != 1) return 0;                        /* left button only */
+        *ev = (keyev_t){.key = K_CLICK, .x = x, .y = y, .clicks = e[18]};
+        return 1;
+    }
+    if (type == EV_WHEEL) {                              /* scroll the decode list */
+        int32_t wy;
+        memcpy(&wy, e + 20, 4);
+        if (!wy) return 0;
+        ev->key = wy > 0 ? K_UP : K_DOWN;
         return 1;
     }
     if (type != EV_KEYDOWN && type != EV_KEYUP) return 0;

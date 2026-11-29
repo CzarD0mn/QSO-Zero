@@ -72,6 +72,19 @@ int main(void)
         CHECK(!sdlwin_translate(e, &k, &q), "ESC release: nothing more");
         mk_key(e, 1, 0x40000044, 0, 0);
         CHECK(!sdlwin_translate(e, &k, &q), "F11 is for the window, not a key for the app");
+        /* mouse: SDL_MouseButtonEvent / SDL_MouseWheelEvent */
+        uint32_t mt = 0x401;
+        int32_t mx = 120, my = 233;
+        memset(e, 0, 64); memcpy(e, &mt, 4); e[16] = 1; e[18] = 2; memcpy(e + 20, &mx, 4); memcpy(e + 24, &my, 4);
+        CHECK(sdlwin_translate(e, &k, &q) && k.key == K_CLICK && k.x == 120 && k.y == 233 && k.clicks == 2, "left double-click at 120,233");
+        e[16] = 3;
+        CHECK(!sdlwin_translate(e, &k, &q), "right button ignored");
+        uint32_t wt = 0x403;
+        int32_t wy = 1;
+        memset(e, 0, 64); memcpy(e, &wt, 4); memcpy(e + 20, &wy, 4);
+        CHECK(sdlwin_translate(e, &k, &q) && k.key == K_UP, "wheel up: up the list");
+        wy = -2; memcpy(e + 20, &wy, 4);
+        CHECK(sdlwin_translate(e, &k, &q) && k.key == K_DOWN, "wheel down: down the list");
         uint32_t qt = 0x100;
         memset(e, 0, 64); memcpy(e, &qt, 4);
         q = 0;

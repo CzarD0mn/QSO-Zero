@@ -386,6 +386,38 @@ int main(void)
         CHECK(!g.cfg.gps_device[0] && !g.gps_ok, "/gps off: no GPS, the system clock");
     }
 
+    printf("[7e] mouse (uConsole): click a decode to select it, double-click to answer\n");
+    {
+        static app_t mm;
+        app_init(&mm, "/nonexistent", 0);
+        snprintf(mm.cfg.callsign, sizeof mm.cfg.callsign, "K1ABC");
+        snprintf(mm.cfg.grid, sizeof mm.cfg.grid, "FN42");
+        mm.mode = MODE_FT8;
+        mm.screen = 0;
+        const char *L[] = {"CQ W1AW FN31", "N2XX W9XYZ R-08", "CQ DX VE3XYZ FN03"};
+        for (int i = 0; i < 3; ++i) {
+            rxline_t l = {.mode = MODE_FT8, .snr = -10, .freq = 1000 + 300 * i, .flags = i != 1 ? LINE_CQ : 0};
+            snprintf(l.text, sizeof l.text, "%s", L[i]);
+            app_add_line(&mm, &l);
+        }
+        surface_t *s = surf_new(LARGE_W, LARGE_H);
+        ui_render(&mm, s);
+        int yv = -1, yw = -1;                            /* find where VE3XYZ's and W1AW's lines were drawn */
+        for (int y = 0; y < LARGE_H; ++y) { int i = ui_line_at(100, y); if (i == 2 && yv < 0) yv = y; if (i == 0 && yw < 0) yw = y; }
+        CHECK(yv > 0 && yw > 0 && yw < yv, "decode lines are clickable (W1AW at y %d, VE3XYZ at y %d)", yw, yv);
+        keyev_t c1 = {.key = K_CLICK, .x = 100, .y = yw + 2, .clicks = 1};
+        ui_key(&mm, &c1);
+        CHECK(mm.sel == 0 && mm.seq.st == SEQ_IDLE, "single click on W1AW: selected, nothing sent");
+        keyev_t c2 = {.key = K_CLICK, .x = 100, .y = yv + 2, .clicks = 2};
+        ui_key(&mm, &c2);
+        CHECK(mm.sel == 2 && mm.seq.st != SEQ_IDLE && !strcmp(mm.seq.dx, "VE3XYZ"), "double-click on VE3XYZ's CQ: QSO sequence started with VE3XYZ");
+        keyev_t miss = {.key = K_CLICK, .x = 100, .y = 2, .clicks = 2};
+        int before = mm.sel;
+        ui_key(&mm, &miss);
+        CHECK(mm.sel == before, "a click outside the list does nothing");
+        surf_free(s);
+    }
+
     printf("[8] stereo sound cards: which channel is used\n");
     CHECK(audio_pick_channel(1.0, 1.0) == 0, "both channels equal (QMX: right = inverted left) -> left");
     CHECK(audio_pick_channel(0.0, 0.0) == 0, "silence -> left");

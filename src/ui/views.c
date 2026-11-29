@@ -157,8 +157,20 @@ static int draw_wrapped(surface_t *s, int x, int y, const char *t, int room, int
     return rows;
 }
 
+/* where each decode line was last drawn, for mouse clicks (uConsole) */
+static struct { int line, x0, y0, x1, y1; } g_hits[64];
+static int g_nhits;
+
+int ui_line_at(int x, int y)
+{
+    for (int k = 0; k < g_nhits; ++k)
+        if (x >= g_hits[k].x0 && x < g_hits[k].x1 && y >= g_hits[k].y0 && y < g_hits[k].y1) return g_hits[k].line;
+    return -1;
+}
+
 static void draw_list(app_t *a, surface_t *s, int x, int y, int w, int rows, int wide)
 {
+    g_nhits = 0;
     int cols = w / FONT_W;
     int prew = wide ? 21 : 9;               /* prefix columns */
     int room = cols - prew - 1;
@@ -192,6 +204,7 @@ static void draw_list(app_t *a, surface_t *s, int x, int y, int w, int rows, int
         int nr = wrap_rows(l->text, room, 4);
         if (yy + nr * FONT_H > y + rows * FONT_H) nr = (y + rows * FONT_H - yy) / FONT_H;
         if (nr <= 0) break;
+        if (g_nhits < 64) g_hits[g_nhits++] = (typeof(g_hits[0])){i, x, yy - 1, x + w, yy - 1 + FONT_H * nr};
         int tome = (l->flags & LINE_TOME) && !(l->flags & (LINE_TX | LINE_SYS));
         if (tome) {                                       /* addressed to us: a solid yellow bar */
             gfx_fill(s, x, yy - 1, w, FONT_H * nr, i == a->sel ? C_ORANGE : C_SUN);
@@ -759,6 +772,7 @@ static void render_help(app_t *a, surface_t *s)
         "/info TEXT  /status TEXT  /net  /upload",
 #ifdef QSOZERO_UCONSOLE
         "/gps /dev/ttyACM0|off  /gpsbaud 9600",
+        "mouse: click = select, double-click = answer",
 #endif
     };
     gfx_clear(s, C_BG);
@@ -1151,6 +1165,13 @@ void ui_key(app_t *a, const keyev_t *k)
     /* main screen */
     int step = (k->mods & MOD_SHIFT) ? 100 : 10;
     switch (k->key) {
+    case K_CLICK: {                         /* click a decode: select it; double-click: answer it (= Enter) */
+        int i = ui_line_at(k->x, k->y);
+        if (i < 0 || i >= a->nlines) break;
+        a->sel = i;
+        if (k->clicks >= 2 && !a->input_len) app_reply_selected(a);
+        break;
+    }
     case K_CHAR:
         if (a->input_len < (int)sizeof a->input - 1 && k->ch >= 32 && k->ch < 127) {
             a->input[a->input_len++] = (char)k->ch;
