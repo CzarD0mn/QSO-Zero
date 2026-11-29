@@ -418,6 +418,45 @@ int main(void)
         surf_free(s);
     }
 
+#ifdef QSOZERO_UCONSOLE
+    printf("[7f] uConsole: type a port by hand from the pickers\n");
+    {
+        static app_t t;
+        app_init(&t, "/nonexistent", 0);
+        char r[] = "/tmp/qsoz-pickXXXXXX", q[300];
+        if (!mkdtemp(r)) return 1;
+        snprintf(q, sizeof q, "mkdir -p %s/dev && touch %s/dev/ttyAMA0 %s/dev/ttyUSB0", r, r, r);
+        if (system(q)) return 1;
+        setenv("QSOZERO_DEVROOT", r, 1);
+        ui_start(&t);                                     /* Setup, on Radio */
+        keyev_t dn = {.key = K_DOWN}, en = {.key = K_ENTER};
+        int found = 0;
+        for (int i = 0; i < 40 && !found; ++i) {          /* down to GPS port, open its picker */
+            ui_key(&t, &dn);
+            surface_t *s = surf_new(LARGE_W, LARGE_H);
+            ui_render(&t, s);
+            surf_free(s);
+            ui_key(&t, &en);
+            if (t.screen == 4 && t.pick_n > 2 && !strcmp(t.pick[1].label, "none")) found = 1;
+            else t.screen = 1;
+        }
+        int ama = -1, type = -1;
+        for (int i = 0; found && i < t.pick_n; ++i) {
+            if (!strcmp(t.pick[i].value, "/dev/ttyAMA0")) ama = i;
+            if (strstr(t.pick[i].label, "Type it in")) type = i;
+        }
+        CHECK(found && ama > 0 && type > 0, "GPS port picker lists the on-board UART and a \"Type it in\" row");
+        t.pick_sel = type;
+        ui_key(&t, &en);
+        CHECK(t.screen == 0 && !strcmp(t.input, "/gps "), "\"Type it in\": input line opens with \"/gps \"");
+        for (const char *c = "/dev/ttyAMA4"; *c; ++c) { keyev_t k = {.key = K_CHAR, .ch = *c}; ui_key(&t, &k); }
+        ui_key(&t, &en);
+        CHECK(!strcmp(t.cfg.gps_device, "/dev/ttyAMA4"), "typed GPS port stored: %s", t.cfg.gps_device);
+        unsetenv("QSOZERO_DEVROOT");
+        snprintf(q, sizeof q, "rm -rf %s", r); if (system(q)) {}
+    }
+#endif
+
     printf("[8] stereo sound cards: which channel is used\n");
     CHECK(audio_pick_channel(1.0, 1.0) == 0, "both channels equal (QMX: right = inverted left) -> left");
     CHECK(audio_pick_channel(0.0, 0.0) == 0, "silence -> left");

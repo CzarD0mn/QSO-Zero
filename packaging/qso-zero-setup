@@ -46,6 +46,11 @@ check() {
     for d in /dev/serial/by-id/* /dev/ttyACM* /dev/ttyUSB* /dev/serial0 /dev/ttyAMA0 /dev/ttyS0; do
         [ -e "$d" ] && info "$d -> $(readlink -f "$d")"
     done
+    if [ "$UCONSOLE" = 1 ] && command -v systemctl >/dev/null; then
+        if systemctl is-active --quiet gpsd 2>/dev/null || systemctl is-active --quiet gpsd.socket 2>/dev/null; then
+            warn "gpsd is running and may hold the GPS port: sudo systemctl stop gpsd gpsd.socket (or disable it) before using the GPS in QSO-Zero"
+        fi
+    fi
     echo "Sound cards"
     if [ -r /proc/asound/cards ]; then sed 's/^/        /' /proc/asound/cards; else warn "no ALSA"; fi
     echo "Software"

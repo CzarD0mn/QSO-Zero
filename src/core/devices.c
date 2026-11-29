@@ -44,6 +44,38 @@ static void tidy_id(const char *id, char *out, int outsz)
     for (char *p = out; *p; ++p) if (*p == '_') *p = ' ';
 }
 
+/* on-board UARTs (a GPS wired to the Pi's serial pins, e.g. the uConsole
+ * AIO boards): /dev/serial0..1 and the ttyAMA / ttyS ports that exist */
+int dev_uart_add(const char *root, dev_opt_t *o, int n, int max)
+{
+    /* which Compute Module: the AIO v2 GPS is on ttyS0 with a CM4, ttyAMA0 with a CM5 */
+    char model[96] = "", mp[300];
+    snprintf(mp, sizeof mp, "%s/proc/device-tree/model", root);
+    FILE *mf = fopen(mp, "r");
+    if (mf) { size_t k = fread(model, 1, sizeof model - 1, mf); model[k] = 0; fclose(mf); }
+    const char *aio = strstr(model, "Compute Module 5") ? "ttyAMA0" : strstr(model, "Compute Module 4") ? "ttyS0" : "";
+    static const char *names[] = {"serial0", "serial1", "ttyAMA0", "ttyAMA1", "ttyAMA2", "ttyAMA3", "ttyAMA4", "ttyAMA5",
+                                  "ttyAMA10", "ttyS0", "ttyS1"};
+    for (size_t i = 0; i < sizeof names / sizeof *names && n < max; ++i) {
+        char p[300], dev[64], tgt[64] = "";
+        snprintf(dev, sizeof dev, "/dev/%s", names[i]);
+        snprintf(p, sizeof p, "%s%s", root, dev);
+        if (access(p, F_OK)) continue;
+        int dup = 0;
+        for (int k = 0; k < n; ++k) if (!strcmp(o[k].value, dev)) dup = 1;
+        if (dup) continue;
+        if (!strncmp(names[i], "serial", 6)) {           /* the alias: say which UART it is */
+            link_target(root, dev, tgt, sizeof tgt);
+            char d[96];
+            snprintf(d, sizeof d, "on-board UART alias%s%s", tgt[0] ? " -> " : "", tgt);
+            set(&o[n++], dev, dev, d);
+        } else if (aio[0] && !strcmp(names[i], aio))
+            set(&o[n++], dev, dev, strstr(model, "Compute Module 5") ? "on-board UART: the AIO v2 GPS on a CM5" : "on-board UART: the AIO v2 GPS on a CM4");
+        else set(&o[n++], dev, dev, "on-board UART (GPS on the serial pins)");
+    }
+    return n;
+}
+
 int dev_serial_list(const char *root, const char *auto_desc, dev_opt_t *o, int max)
 {
     int n = 0;

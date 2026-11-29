@@ -180,6 +180,43 @@ int main(void)
         snprintf(q, sizeof q, "rm -rf %s", r5); if (system(q)) {}
     }
 
+    printf("[1e] on-board UARTs for a GPS on the serial pins (uConsole AIO v2)\n");
+    {
+        char r6[] = "/tmp/qsoz-uartXXXXXX", q[400];
+        if (!mkdtemp(r6)) return 1;
+        snprintf(q, sizeof q, "mkdir -p %s/dev && cd %s/dev && touch ttyAMA0 ttyS0 ttyACM0 && ln -s ttyAMA0 serial0", r6, r6);
+        if (system(q)) return 1;
+        dev_opt_t u[DEV_MAX];
+        int n0 = dev_serial_list(r6, "none", u, DEV_MAX);
+        int has = 0;
+        for (int i = 0; i < n0; ++i) has |= !strcmp(u[i].value, "/dev/ttyAMA0");
+        CHECK(!has, "the USB list leaves UARTs out (CAT ports are USB)");
+        int n = dev_uart_add(r6, u, n0, DEV_MAX);
+        int s0 = -1, ama = -1, tts = -1;
+        for (int i = n0; i < n; ++i) {
+            if (!strcmp(u[i].value, "/dev/serial0")) s0 = i;
+            if (!strcmp(u[i].value, "/dev/ttyAMA0")) ama = i;
+            if (!strcmp(u[i].value, "/dev/ttyS0")) tts = i;
+        }
+        CHECK(n == n0 + 3 && s0 >= 0 && ama >= 0 && tts >= 0, "GPS list adds serial0, ttyAMA0, ttyS0 (only ones that exist: %d)", n - n0);
+        CHECK(s0 >= 0 && strstr(u[s0].desc, "ttyAMA0"), "serial0 says which UART it is: \"%s\"", s0 >= 0 ? u[s0].desc : "");
+        CHECK(dev_uart_add(r6, u, n, DEV_MAX) == n, "nothing listed twice");
+        /* the AIO v2 GPS: ttyAMA0 on a CM5, ttyS0 on a CM4 */
+        snprintf(q, sizeof q, "mkdir -p %s/proc/device-tree && printf 'Raspberry Pi Compute Module 5 Rev 1.0' > %s/proc/device-tree/model", r6, r6);
+        if (system(q)) return 1;
+        n = dev_uart_add(r6, u, n0, DEV_MAX);
+        int c5 = 0, c4 = 0;
+        for (int i = n0; i < n; ++i) { if (strstr(u[i].desc, "AIO v2 GPS on a CM5")) c5 = !strcmp(u[i].value, "/dev/ttyAMA0"); if (strstr(u[i].desc, "CM4")) c4 = 1; }
+        CHECK(c5 && !c4, "CM5: /dev/ttyAMA0 marked as the AIO v2 GPS");
+        snprintf(q, sizeof q, "printf 'Raspberry Pi Compute Module 4 Rev 1.1' > %s/proc/device-tree/model", r6);
+        if (system(q)) return 1;
+        n = dev_uart_add(r6, u, n0, DEV_MAX);
+        c4 = 0;
+        for (int i = n0; i < n; ++i) if (strstr(u[i].desc, "AIO v2 GPS on a CM4")) c4 = !strcmp(u[i].value, "/dev/ttyS0");
+        CHECK(c4, "CM4: /dev/ttyS0 marked as the AIO v2 GPS");
+        snprintf(q, sizeof q, "rm -rf %s", r6); if (system(q)) {}
+    }
+
     printf("[2] sound devices, split by direction\n");
     n = dev_audio_list(root, 1, "auto", o, DEV_MAX);
     CHECK(n == 4, "Audio in: auto + QMX, Device, ES8388Audio (got %d)", n);

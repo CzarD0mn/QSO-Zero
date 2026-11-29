@@ -854,6 +854,7 @@ static const char *dev_root(void)
 }
 
 #define PICK_RESCAN "\x01rescan"
+#define PICK_TYPE "\x01type"      /* enter a port / device by hand (uConsole) */
 
 static const char *k_pick_title[] = {"RADIO", "CAT PORT", "AUDIO IN", "AUDIO OUT", "CAT BAUD RATE", "GPS PORT", "GPS BAUD RATE"};
 static const int k_bauds[] = {4800, 9600, 19200, 38400, 57600, 115200};
@@ -900,6 +901,9 @@ static void fill_picker(app_t *a)
     }
     case PICK_GPS: {
         a->pick_n = dev_serial_list(dev_root(), "no GPS: the system clock", a->pick, DEV_MAX);
+#ifdef QSOZERO_UCONSOLE
+        a->pick_n = dev_uart_add(dev_root(), a->pick, a->pick_n, DEV_MAX);   /* e.g. the AIO v2's GPS */
+#endif
         snprintf(a->pick[0].label, sizeof a->pick[0].label, "none");
         char cat[160];
         app_rig_port(a, cat, sizeof cat);
@@ -951,6 +955,17 @@ static void fill_picker(app_t *a)
         break;
     }
     }
+#ifdef QSOZERO_UCONSOLE
+    /* a "type it in" row, for ports that don't show up the usual way (e.g. a
+     * GPS on a board where the listed port is some other device) */
+    if ((a->pick_kind == 1 || a->pick_kind == 2 || a->pick_kind == 3 || a->pick_kind == PICK_GPS) && a->pick_n < DEV_MAX) {
+        dev_opt_t *t = &a->pick[a->pick_n++];
+        snprintf(t->value, sizeof t->value, "%s", PICK_TYPE);
+        snprintf(t->label, sizeof t->label, "<< Type it in >>");
+        snprintf(t->desc, sizeof t->desc, "%s", a->pick_kind == 1 || a->pick_kind == PICK_GPS ? "any serial port, e.g. /dev/ttyS0 or /dev/ttyUSB2"
+                                                 : "any ALSA device, e.g. plughw:CARD=Device,DEV=0 or default");
+    }
+#endif
     if (a->pick_kind > 0 && a->pick_kind != PICK_BAUD && a->pick_kind != PICK_GPSBAUD && a->pick_n < DEV_MAX) {   /* "Rescan" row on top */
         memmove(&a->pick[1], &a->pick[0], sizeof a->pick[0] * a->pick_n);
         snprintf(a->pick[0].value, sizeof a->pick[0].value, "%s", PICK_RESCAN);
@@ -983,6 +998,14 @@ static void picker_apply(app_t *a)
         app_status(a, "found %d device%s", a->pick_n - 2, a->pick_n - 2 == 1 ? "" : "s");
         (void)before;
         return;                                            /* stay in the list */
+    }
+    if (!strcmp(v, PICK_TYPE)) {                           /* the input line, with the command started */
+        const char *c = a->pick_kind == 1 ? "/port " : a->pick_kind == 2 ? "/ain " : a->pick_kind == 3 ? "/aout " : "/gps ";
+        snprintf(a->input, sizeof a->input, "%s", c);
+        a->input_len = (int)strlen(a->input);
+        a->screen = 0;
+        app_status(a, "type the %s, then ENTER", a->pick_kind == 1 ? "CAT port" : a->pick_kind == PICK_GPS ? "GPS port" : "ALSA device");
+        return;
     }
     switch (a->pick_kind) {
     case 0: app_use_radio(a, v); break;

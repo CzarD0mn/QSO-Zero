@@ -15,6 +15,9 @@ typedef struct {
  * by-id path so the choice survives ttyUSB renumbering; label = the
  * /dev/ttyUSB# / ttyACM# it points to), then any other ttyUSB / ttyACM. */
 int dev_serial_list(const char *root, const char *auto_desc, dev_opt_t *o, int max);
+/* append the on-board UARTs that exist (/dev/serial0..1, ttyAMA*, ttyS0..1);
+ * returns the new count. For a GPS on the board's serial pins. */
+int dev_uart_add(const char *root, dev_opt_t *o, int n, int max);
 
 /* Automatic CAT port: the /dev/serial/by-id entry matching one of the
  * '|'-separated hints (first interface, if00, preferred), else `def` if it
