@@ -1,5 +1,7 @@
-/* QSO-Zero - NMEA GPS reader (M5Stack Cap LoRa-1262 / LoRa868: ATGM336H,
- * UART 115200 8N1). Feeds the disciplined clock and the Maidenhead grid. */
+/* QSO-Zero - NMEA GPS reader. Feeds the disciplined clock and the Maidenhead
+ * grid. Cardputer Zero: the Cap LoRa-1262 / LoRa868 GPS (ATGM336H, UART
+ * 115200 8N1 on /dev/serial0). uConsole: any USB or serial NMEA GPS, port and
+ * baud chosen in Setup (4800 / 9600 / 19200 / 38400 / 57600 / 115200). */
 #ifndef QSOZERO_GPS_H
 #define QSOZERO_GPS_H
 

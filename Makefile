@@ -35,12 +35,20 @@ APP_SRC := src/main.c src/core/app.c src/core/devices.c src/core/battery.c src/c
            src/rig/rigctl.c src/rig/radios.c src/net/uplink.c src/net/logbook.c src/net/pskreporter.c src/gps/gps.c src/audio/audio_alsa.c src/audio/mixer.c \
            src/ui/fb.c src/ui/gfx.c src/ui/font.c src/ui/input.c src/ui/theme.c src/ui/views.c
 
+# PLATFORM=uconsole: ClockworkPi uConsole build - a full-screen SDL2 window
+# (src/ui/sdlwin.c) instead of the framebuffer and evdev keyboard
+PLATFORM ?= cardputer
+ifeq ($(PLATFORM),uconsole)
+  APP_SRC := $(filter-out src/ui/fb.c src/ui/input.c,$(APP_SRC)) src/ui/sdlwin.c
+  CFLAGS  += -DQSOZERO_UCONSOLE
+endif
+
 VERSION ?= 0.2.10
 CFLAGS  += -DQSOZERO_VERSION=\"$(VERSION)\"
 # 32-bit ARM: 64-bit inode numbers/offsets, or readdir() fails with EOVERFLOW
 CFLAGS  += -D_FILE_OFFSET_BITS=64
 
-BUILD   := build
+BUILD   ?= $(if $(filter uconsole,$(PLATFORM)),build-uconsole,build)
 CORE_OBJ:= $(CORE_SRC:%.c=$(BUILD)/%.o)
 APP_OBJ := $(APP_SRC:%.c=$(BUILD)/%.o)
 
@@ -57,7 +65,7 @@ $(BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-TESTS := $(BUILD)/test_js8 $(BUILD)/test_ft8 $(BUILD)/test_wspr $(BUILD)/test_wsprrx $(BUILD)/test_varicode $(BUILD)/test_engine $(BUILD)/test_uplink $(BUILD)/test_input $(BUILD)/test_qsy $(BUILD)/test_devices $(BUILD)/test_modes $(BUILD)/test_battery $(BUILD)/test_mixer $(BUILD)/test_log $(BUILD)/test_logbook $(BUILD)/test_pskreporter
+TESTS := $(BUILD)/test_js8 $(BUILD)/test_ft8 $(BUILD)/test_wspr $(BUILD)/test_wsprrx $(BUILD)/test_varicode $(BUILD)/test_engine $(BUILD)/test_uplink $(BUILD)/test_input $(BUILD)/test_qsy $(BUILD)/test_devices $(BUILD)/test_modes $(BUILD)/test_battery $(BUILD)/test_mixer $(BUILD)/test_log $(BUILD)/test_logbook $(BUILD)/test_pskreporter $(BUILD)/test_sdlwin $(BUILD)/test_gps
 ENGINE_OBJ := $(filter-out $(BUILD)/src/main.o $(BUILD)/src/ui/fb.o $(BUILD)/src/ui/input.o,$(APP_OBJ))
 $(BUILD)/test_input: tests/test_input.c $(BUILD)/src/ui/input.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
@@ -68,6 +76,10 @@ $(BUILD)/test_engine $(BUILD)/test_qsy $(BUILD)/test_modes $(BUILD)/test_battery
 $(BUILD)/test_logbook: tests/test_logbook.c $(BUILD)/src/net/logbook.o $(BUILD)/src/net/uplink.o $(BUILD)/src/core/clock.o $(BUILD)/src/core/log.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 $(BUILD)/test_pskreporter: tests/test_pskreporter.c $(BUILD)/src/net/pskreporter.o $(BUILD)/src/core/log.o
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+$(BUILD)/test_sdlwin: tests/test_sdlwin.c $(BUILD)/src/ui/sdlwin.o $(BUILD)/src/ui/gfx.o $(BUILD)/src/ui/font.o $(BUILD)/src/core/log.o
+	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
+$(BUILD)/test_gps: tests/test_gps.c $(BUILD)/src/gps/gps.o $(BUILD)/src/core/clock.o $(BUILD)/src/core/log.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
 $(BUILD)/test_log: tests/test_log.c $(BUILD)/src/core/log.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)
@@ -104,4 +116,9 @@ install-service: install
 deb: $(BUILD)/qso-zero
 	VERSION=$(VERSION) packaging/build-deb.sh
 
-.PHONY: install install-service deb
+# ClockworkPi uConsole package: make deb-uconsole (builds with PLATFORM=uconsole)
+deb-uconsole:
+	$(MAKE) PLATFORM=uconsole build-uconsole/qso-zero
+	VERSION=$(VERSION) BUILD=build-uconsole packaging/uconsole/build-deb.sh
+
+.PHONY: install install-service deb deb-uconsole

@@ -10,6 +10,8 @@ CONF="${HOME}/.config/qso-zero.conf"
 EXAMPLE=/usr/share/qso-zero/qso-zero.conf.example
 [ -f "$EXAMPLE" ] || EXAMPLE=/usr/local/share/qso-zero/qso-zero.conf.example
 ME=$(id -un)
+# the uConsole build draws in a desktop window: no framebuffer / keyboard access needed
+case "$(qso-zero --version 2>/dev/null)" in *uConsole*) UCONSOLE=1; GROUPS_NEEDED="dialout audio" ;; *) UCONSOLE=0; GROUPS_NEEDED="dialout audio video input" ;; esac
 
 ok()   { printf '  \033[32mOK\033[0m    %s\n' "$*"; }
 warn() { printf '  \033[33mWARN\033[0m  %s\n' "$*"; }
@@ -19,6 +21,12 @@ check() {
     echo "QSO-Zero environment check ($(qso-zero --version 2>/dev/null || echo 'qso-zero not on PATH'))"
     echo "  arch: $(dpkg --print-architecture 2>/dev/null || uname -m)   kernel: $(uname -r)"
     echo
+    if [ "$UCONSOLE" = 1 ]; then
+    echo "Display (uConsole: a window on the desktop)"
+    [ -n "${WAYLAND_DISPLAY:-}${DISPLAY:-}" ] && ok "desktop session: ${WAYLAND_DISPLAY:+Wayland $WAYLAND_DISPLAY}${DISPLAY:+ X11 $DISPLAY}" \
+        || info "no desktop in this shell (normal over SSH): QSO-Zero opens from the desktop menu"
+    ldconfig -p 2>/dev/null | grep -q 'libSDL2-2.0.so.0' && ok "libSDL2 (the window)" || warn "libSDL2 missing: sudo apt install libsdl2-2.0-0"
+    else
     echo "Display"
     found=0
     for fb in /sys/class/graphics/fb*; do
@@ -33,6 +41,7 @@ check() {
     if [ -r /proc/bus/input/devices ]; then
         grep -B1 -A4 'EV=12001\|kbd' /proc/bus/input/devices | sed -n 's/^N: Name=/        /p' | sort -u
     fi
+    fi
     echo "Serial ports (radio CAT, GPS)"
     for d in /dev/serial/by-id/* /dev/ttyACM* /dev/ttyUSB* /dev/serial0 /dev/ttyAMA0 /dev/ttyS0; do
         [ -e "$d" ] && info "$d -> $(readlink -f "$d")"
@@ -46,7 +55,7 @@ check() {
     ldconfig -p 2>/dev/null | grep -q 'libssl.so.3\|libssl.so.1.1' && ok "libssl (HTTPS uploads)" || warn "no libssl: wsprnet uploads will use HTTP"
     [ -f /usr/share/qso-zero/js8.jsc ] && ok "JS8 dictionary" || warn "js8.jsc missing"
     echo "Permissions for $ME"
-    for g in dialout audio video input; do
+    for g in $GROUPS_NEEDED; do
         if id -nG "$ME" | tr ' ' '\n' | grep -qx "$g"; then ok "in group $g"; else warn "not in group $g (run qso-zero-setup)"; fi
     done
     echo "Config"
@@ -69,7 +78,7 @@ setup() {
         echo "$CONF already exists - left unchanged"
     fi
     missing=""
-    for g in dialout audio video input; do
+    for g in $GROUPS_NEEDED; do
         id -nG "$ME" | tr ' ' '\n' | grep -qx "$g" || missing="$missing $g"
     done
     if [ -n "$missing" ]; then
@@ -78,9 +87,14 @@ setup() {
     fi
     echo
     echo "Next:"
+    if [ "$UCONSOLE" = 1 ]; then
+    echo "  open QSO-Zero from the desktop menu (or run qso-zero in a desktop terminal)"
+    echo "  qso-zero --nohw          try the UI without a radio"
+    else
     echo "  qso-zero --nohw          try the UI without a radio"
     echo "  qso-zero                 run with radio, audio and GPS"
     echo "  sudo systemctl enable --now qso-zero@$ME    start at boot"
+    fi
     echo "  qso-zero-setup --logbook optional: upload QSOs to QRZ Logbook / Wavelog"
 }
 

@@ -1,0 +1,30 @@
+#!/bin/sh
+# Build build-uconsole/qso-zero-uconsole_<version>_<arch>.deb from a tree
+# built with `make PLATFORM=uconsole`. Run on (or emulating) the target.
+set -eu
+VERSION=${VERSION:-$(sed -n 's/^VERSION ?= //p' Makefile)}
+ARCH=$(dpkg --print-architecture)
+B=${BUILD:-build-uconsole}
+STAGE=$B/deb-root
+PKG=$B/qso-zero-uconsole_${VERSION}_${DEB_ARCH:-$ARCH}.deb
+STRIP=${STRIP:-strip}
+rm -rf "$STAGE"
+install -D -m 755 "$B/qso-zero"                "$STAGE/usr/bin/qso-zero"
+install -D -m 755 packaging/qso-zero-setup     "$STAGE/usr/bin/qso-zero-setup"
+install -D -m 644 data/js8.jsc                 "$STAGE/usr/share/qso-zero/js8.jsc"
+install -D -m 644 dist/qso-zero.conf.example   "$STAGE/usr/share/qso-zero/qso-zero.conf.example"
+# desktop menu entry and icon (no Cardputer launcher files, no system service)
+install -D -m 644 packaging/uconsole/qso-zero.desktop "$STAGE/usr/share/applications/qso-zero.desktop"
+install -D -m 644 packaging/appstore/icon-256.png     "$STAGE/usr/share/icons/hicolor/256x256/apps/qso-zero.png"
+install -D -m 644 README.md                    "$STAGE/usr/share/doc/qso-zero-uconsole/README.md"
+install -D -m 644 Operations.md                "$STAGE/usr/share/doc/qso-zero-uconsole/Operations.md"
+install -D -m 644 packaging/copyright          "$STAGE/usr/share/doc/qso-zero-uconsole/copyright"
+$STRIP --strip-unneeded "$STAGE/usr/bin/qso-zero"
+GLIBC=$(readelf -V "$STAGE/usr/bin/qso-zero" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -t. -k1,1n -k2,2n | tail -1)
+SIZE=$(du -sk "$STAGE" | cut -f1)
+mkdir -p "$STAGE/DEBIAN"
+sed -e "s/@VERSION@/$VERSION/" -e "s/@ARCH@/${DEB_ARCH:-$ARCH}/" -e "s/@GLIBC@/$GLIBC/" -e "s/@SIZE@/$SIZE/" \
+    packaging/uconsole/control.in > "$STAGE/DEBIAN/control"
+for s in postinst postrm; do install -m 755 "packaging/uconsole/$s" "$STAGE/DEBIAN/$s"; done
+dpkg-deb -Zxz --root-owner-group --build "$STAGE" "$PKG" >/dev/null
+echo "built $PKG"

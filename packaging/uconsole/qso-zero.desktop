@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=QSO-Zero
+GenericName=Digital-mode station
+Comment=FT8, FT4, JS8 and WSPR for QRP radios
+Exec=/usr/bin/qso-zero
+Icon=qso-zero
+Terminal=false
+Categories=HamRadio;Network;Utility;
+Keywords=FT8;FT4;JS8;WSPR;ham;radio;QRP;
+StartupNotify=false

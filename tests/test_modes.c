@@ -369,6 +369,23 @@ int main(void)
         CHECK(app_psk_spot(&k, MODE_FT8, "CQ N4XYZ EM73", NULL, NULL, 1500, -10, 1764340000) == 2, "offline: the spot is not stored");
     }
 
+    printf("[7d] GPS port and baud (Setup > GPS port / GPS baud, /gps, /gpsbaud)\n");
+    {
+        static app_t g;
+        app_init(&g, "/nonexistent", 0);
+        snprintf(g.cfg.rig_device, sizeof g.cfg.rig_device, "/dev/ttyUSB0");
+        snprintf(g.input, sizeof g.input, "/gps /dev/ttyACM3"); app_submit_input(&g);
+        CHECK(!strcmp(g.cfg.gps_device, "/dev/ttyACM3"), "/gps /dev/ttyACM3 chosen");
+        snprintf(g.input, sizeof g.input, "/gpsbaud 4800"); app_submit_input(&g);
+        CHECK(g.cfg.gps_baud == 4800 && !strcmp(g.cfg.gps_device, "/dev/ttyACM3"), "/gpsbaud 4800 (port kept)");
+        snprintf(g.input, sizeof g.input, "/gpsbaud 1200"); app_submit_input(&g);
+        CHECK(g.cfg.gps_baud == 4800, "an unusual baud is refused (%d kept)", g.cfg.gps_baud);
+        app_use_gps(&g, "/dev/ttyUSB0", 0);
+        CHECK(!g.cfg.gps_device[0] && strstr(g.status, "CAT port"), "the radio's CAT port can't be the GPS: \"%s\"", g.status);
+        snprintf(g.input, sizeof g.input, "/gps off"); app_submit_input(&g);
+        CHECK(!g.cfg.gps_device[0] && !g.gps_ok, "/gps off: no GPS, the system clock");
+    }
+
     printf("[8] stereo sound cards: which channel is used\n");
     CHECK(audio_pick_channel(1.0, 1.0) == 0, "both channels equal (QMX: right = inverted left) -> left");
     CHECK(audio_pick_channel(0.0, 0.0) == 0, "silence -> left");

@@ -20,6 +20,9 @@
 #include "ui/gfx.h"
 #include "ui/input.h"
 #include "ui/views.h"
+#ifdef QSOZERO_UCONSOLE
+#include "ui/sdlwin.h"
+#endif
 
 #ifndef QSOZERO_VERSION
 #define QSOZERO_VERSION "dev"
@@ -39,7 +42,11 @@ int main(int argc, char **argv)
         if (!strcmp(argv[i], "--config") && i + 1 < argc) cfg = argv[++i];
         else if (!strcmp(argv[i], "--fb") && i + 1 < argc) fbdev = argv[++i];
         else if (!strcmp(argv[i], "--nohw")) hw = 0;
+#ifdef QSOZERO_UCONSOLE
+        else if (!strcmp(argv[i], "--version")) { printf("qso-zero %s (uConsole)\n", QSOZERO_VERSION); return 0; }
+#else
         else if (!strcmp(argv[i], "--version")) { printf("qso-zero %s\n", QSOZERO_VERSION); return 0; }
+#endif
         else if (!strcmp(argv[i], "--bench")) return bench_run();
         else if (!strcmp(argv[i], "--logbook")) {
             /* QRZ / Wavelog uploads from the command line (qso-zero-setup --logbook / --upload) */
@@ -72,7 +79,11 @@ int main(int argc, char **argv)
 
     fb_t fb;
     if (fb_open(&fb, fbdev ? fbdev : a->cfg.display)) {
+#ifdef QSOZERO_UCONSOLE
+        fprintf(stderr, "qso-zero: cannot open a window (needs the desktop and libsdl2-2.0-0); see qso-zero-setup --log\n");
+#else
         fprintf(stderr, "qso-zero: no framebuffer (is the LCD/HDMI fb enabled?)\n");
+#endif
         qlog("display", "no framebuffer (%s)%s", fbdev ? fbdev : a->cfg.display, fb_hdmi_connected() ? "  HDMI monitor connected" : "");
         app_shutdown(a);
         return 1;
@@ -84,20 +95,28 @@ int main(int argc, char **argv)
     } else {
         for (int i = 0; i < input_device_count(); ++i)
             qlog("input", "keyboard \"%s\"%s", input_device_name(i), input_device_builtin(i) ? " (Cardputer Zero keypad: Sym layer on)" : "");
+#ifndef QSOZERO_UCONSOLE
         qlog("input", "Sym keymap: %s", input_keymap_from_file() ? "from /usr/share/keymaps/tca8418_keypad_m5stack_keymap.map" : "built-in table (keymap file not found)");
+#endif
     }
 
     ui_start(a);                                        /* open in Setup, on the Radio line */
     surface_t *compact = surf_new(320, 170), *large = surf_new(LARGE_W, LARGE_H);
     app_start_threads(a);
 
-    double last_hdmi_check = 0, last_frame = 0;
+    double last_frame = 0;
+#ifndef QSOZERO_UCONSOLE
+    double last_hdmi_check = 0;
     int was_hdmi = fb.is_hdmi;
+#endif
     while (!a->quit) {
         keyev_t k;
         while (input_poll(&k, 30)) ui_key(a, &k);
 
         double now = clk_mono();
+#ifdef QSOZERO_UCONSOLE
+        if (sdlwin_take_redraw()) a->dirty = 1;          /* uncovered / resized by the desktop */
+#else
         /* follow HDMI hot-plug: big screen when a monitor appears */
         if (!fbdev && !strcmp(a->cfg.display, "auto") && now - last_hdmi_check > 2.0) {
             last_hdmi_check = now;
@@ -108,6 +127,7 @@ int main(int argc, char **argv)
                 else { was_hdmi = h; qlog("display", "HDMI %s: no usable framebuffer", h ? "connected" : "removed"); }
             }
         }
+#endif
         /* redraw on change, at most ~15 fps (keeps the 1 GHz A53 mostly idle) */
         if ((a->dirty || a->tx_active || a->esc_t0 > 0) && now - last_frame > 0.066) {
             a->dirty = 0;

@@ -16,8 +16,13 @@ void config_defaults(config_t *c)
     strcpy(c->radio, "qmx");
     c->spawn_rigctld = 1;
     c->tx_level = 0.5f;
-    strcpy(c->gps_device, "/dev/serial0");
+#ifdef QSOZERO_UCONSOLE
+    c->gps_device[0] = 0;                 /* uConsole: none until chosen in Setup > GPS port */
+    c->gps_baud = 9600;                   /* the usual rate for USB / serial NMEA GPS receivers */
+#else
+    strcpy(c->gps_device, "/dev/serial0"); /* Cap LoRa-1262 / LoRa868 GPS (ATGM336H) */
     c->gps_baud = 115200;
+#endif
     c->gps_latency_ms = 50;
     strcpy(c->display, "auto");
     strcpy(c->keyboard, "auto");

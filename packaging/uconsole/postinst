@@ -1,0 +1,27 @@
+#!/bin/sh
+set -e
+if [ "$1" = configure ]; then
+    # radio CAT port (dialout) and the radio's USB sound card (audio);
+    # the window and keyboard come from the desktop, so no video / input
+    U="${SUDO_USER:-}"
+    if [ -n "$U" ] && [ "$U" != root ] && id "$U" >/dev/null 2>&1; then
+        added=""
+        for g in dialout audio; do
+            if getent group "$g" >/dev/null && ! id -nG "$U" | tr ' ' '\n' | grep -qx "$g"; then
+                usermod -aG "$g" "$U" && added="$added $g"
+            fi
+        done
+        if [ -n "$added" ]; then echo "QSO-Zero: added $U to:$added (log out and back in to apply)"; fi
+    fi
+    command -v update-desktop-database >/dev/null && update-desktop-database -q /usr/share/applications || true
+    command -v gtk-update-icon-cache >/dev/null && gtk-update-icon-cache -q -t /usr/share/icons/hicolor || true
+    cat <<'MSG'
+
+QSO-Zero (uConsole) installed: open it from the desktop menu (Ham Radio / Utilities).
+  qso-zero-setup           create your config (callsign, radio)
+  qso-zero-setup --check   see the radio ports and sound cards it finds
+  hold ESC for 1 s to exit
+
+MSG
+fi
+exit 0

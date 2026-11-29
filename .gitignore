@@ -3,3 +3,5 @@ build/
 *.d
 *.ppm
 build-arm64/
+build-uconsole/
+build-uconsole-arm64/

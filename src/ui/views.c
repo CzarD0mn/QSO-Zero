@@ -431,13 +431,16 @@ enum { MI_MODE,
        MI_APRS, MI_APOS, MI_AMSG, MI_ASMS, MI_AMAIL,                                          /* JS8 APRS */
        MI_WRX, MI_WPWR, MI_WPCT,                                                              /* WSPR */
        MI_BAND, MI_QSY, MI_CALL, MI_GRID, MI_RADIO, MI_PORT, MI_BAUD, MI_AIN, MI_AINLVL, MI_AINMETER, MI_AOUT, MI_AOUTLVL, MI_ARESCAN, MI_TXL,
-       MI_AGRID, MI_PSK, MI_TUNE, MI_SAVE, MI_QUIT, MI_COUNT };
+       MI_GPS, MI_GPSBAUD, MI_AGRID, MI_PSK, MI_TUNE, MI_SAVE, MI_QUIT, MI_COUNT };
 
 static int menu_visible(const app_t *a, int i)
 {
     if (i == MI_CQMOD) return mode_is_ft(a->mode);
     if (i >= MI_SUB && i <= MI_AMAIL) return a->mode == MODE_JS8;
     if (i >= MI_WRX && i <= MI_WPCT) return a->mode == MODE_WSPR;
+#ifndef QSOZERO_UCONSOLE
+    if (i == MI_GPS || i == MI_GPSBAUD) return 0;      /* Cardputer: the Cap's GPS, set in the config file */
+#endif
     return 1;
 }
 
@@ -498,6 +501,17 @@ static void menu_value(app_t *a, int i, char *out)
     case MI_WPCT: sprintf(out, "%d%%", a->cfg.wspr_tx_pct); break;
     case MI_AGRID: strcpy(out, a->cfg.auto_grid ? "ON" : "off"); break;
     case MI_PSK: strcpy(out, a->cfg.pskreporter ? "ON" : "off"); break;
+    case MI_GPS:
+        if (!a->cfg.gps_device[0]) strcpy(out, "none");
+        else {
+            char n[48];
+            gps_state_t g;
+            gps_get(&g);
+            dev_short_name(dev_root(), a->cfg.gps_device, n, sizeof n);
+            snprintf(out, 64, "%s  %s", n, !a->gps_ok ? "not open" : g.fix ? "fix" : g.time_valid ? "time, no fix" : "waiting");
+        }
+        break;
+    case MI_GPSBAUD: snprintf(out, 64, "%d", a->cfg.gps_baud); break;
     case MI_ARESCAN: strcpy(out, a->audio_ok ? "ENTER" : "ENTER  (no audio)"); break;
     case MI_AINLVL: case MI_AOUTLVL: {
         const mixer_level_t *m = i == MI_AINLVL ? &a->mix_in : &a->mix_out;
@@ -537,7 +551,7 @@ static const char *k_menu_names[MI_COUNT] = {
     [MI_WRX] = "WSPR receive", [MI_WPWR] = "WSPR power", [MI_WPCT] = "WSPR TX %",
     [MI_BAND] = "Band", [MI_QSY] = "Auto frequency", [MI_CALL] = "Callsign", [MI_GRID] = "Grid",
     [MI_RADIO] = "Radio", [MI_PORT] = "CAT port", [MI_BAUD] = "  CAT baud", [MI_AIN] = "Audio in", [MI_AINLVL] = "  In level", [MI_AINMETER] = "  In signal", [MI_AOUT] = "Audio out", [MI_AOUTLVL] = "  Out level", [MI_ARESCAN] = "Rescan audio",
-    [MI_TXL] = "TX audio level", [MI_AGRID] = "Grid from GPS", [MI_PSK] = "Spots to PSKReporter", [MI_TUNE] = "Tune 10 s",
+    [MI_TXL] = "TX audio level", [MI_GPS] = "GPS port", [MI_GPSBAUD] = "  GPS baud", [MI_AGRID] = "Grid from GPS", [MI_PSK] = "Spots to PSKReporter", [MI_TUNE] = "Tune 10 s",
     [MI_SAVE] = "Save settings", [MI_QUIT] = "Quit"};
 
 /* Live receive-audio peak under "In level": green up to 70 %, yellow to
@@ -598,6 +612,8 @@ static void render_menu(app_t *a, surface_t *s, int sc_large)
     const char *hint = (a->menu_sel == MI_RADIO || a->menu_sel == MI_PORT || a->menu_sel == MI_AIN || a->menu_sel == MI_AOUT)
                          ? "ENTER: choose from what's connected"
                      : a->menu_sel == MI_BAUD ? "ENTER: pick; must match the radio's CAT baud menu"
+                     : a->menu_sel == MI_GPS ? "ENTER: USB / serial GPS port (sets the clock and grid)"
+                     : a->menu_sel == MI_GPSBAUD ? "ENTER: pick; most GPS receivers use 9600"
                      : a->menu_sel == MI_ARESCAN ? "look for sound devices again and reconnect"
                      : a->menu_sel == MI_AINLVL ? (a->mix_in.ok ? "</> aim for 50-70% on the In signal bar" : a->mix_in.error)
                      : a->menu_sel == MI_AOUTLVL ? (a->mix_out.ok ? "</> transmit audio level to the radio" : a->mix_out.error)
@@ -715,6 +731,16 @@ static void render_help(app_t *a, surface_t *s)
 {
     (void)a;
     static const char *lines[] = {
+#ifdef QSOZERO_UCONSOLE
+        "KEYS (uConsole)  hold ESC: exit",
+        "ENTER   send / reply to selected",
+        "arrows  up/down/left/right",
+        "TAB     next mode (FT8 FT4 JS8 WSPR)",
+        "PgUp/PgDn  band up/down   ESC  setup",
+        "^Q CQ   ^E JS8 heartbeat   ^X HALT TX",
+        "^U tune  ^W WSPR beacon  ^T tools",
+        "commands start with /",
+#else
         "KEYS (Cardputer Zero)  hold ESC: exit",
         "ENTER   send / reply to selected",
         "fn+F/X  up/down    fn+Z/C  left/right",
@@ -723,6 +749,7 @@ static void render_help(app_t *a, surface_t *s)
         "^Q CQ   ^E JS8 heartbeat   ^X HALT TX",
         "^U tune  ^W WSPR beacon  ^T tools",
         "commands: / is on the sym layer",
+#endif
         "/band 40  /mode js8  /sub fast  /qsy on|off",
         "/cqonly (CQ filter)  /cqmod POTA",
         "/aprs CALL msg  /sms NUM msg  /email A msg",
@@ -730,6 +757,9 @@ static void render_help(app_t *a, surface_t *s)
         "/level 40  /pwr 23  /baud 9600  /save  /quit",
         "/auto on|off  /hback on|off  /ghost 40|off",
         "/info TEXT  /status TEXT  /net  /upload",
+#ifdef QSOZERO_UCONSOLE
+        "/gps /dev/ttyACM0|off  /gpsbaud 9600",
+#endif
     };
     gfx_clear(s, C_BG);
     int sc = s->w >= 640 ? 2 : 1;
@@ -811,9 +841,11 @@ static const char *dev_root(void)
 
 #define PICK_RESCAN "\x01rescan"
 
-static const char *k_pick_title[] = {"RADIO", "CAT PORT", "AUDIO IN", "AUDIO OUT", "CAT BAUD RATE"};
+static const char *k_pick_title[] = {"RADIO", "CAT PORT", "AUDIO IN", "AUDIO OUT", "CAT BAUD RATE", "GPS PORT", "GPS BAUD RATE"};
 static const int k_bauds[] = {4800, 9600, 19200, 38400, 57600, 115200};
 #define PICK_BAUD 4
+#define PICK_GPS 5
+#define PICK_GPSBAUD 6
 
 static const char *pick_current(app_t *a)
 {
@@ -824,6 +856,12 @@ static const char *pick_current(app_t *a)
         static char b[16];
         snprintf(b, sizeof b, "%d", a->cfg.rig_baud);
         return b;
+    }
+    case PICK_GPS: return a->cfg.gps_device;
+    case PICK_GPSBAUD: {
+        static char g[16];
+        snprintf(g, sizeof g, "%d", a->cfg.gps_baud);
+        return g;
     }
     case 2: return a->cfg.audio_in;
     default: return a->cfg.audio_out;
@@ -843,6 +881,27 @@ static void fill_picker(app_t *a)
             snprintf(o->value, sizeof o->value, "%s", rl[i].id);
             snprintf(o->label, sizeof o->label, "%s", rl[i].name);
             snprintf(o->desc, sizeof o->desc, "%s, %d baud, %s PTT", rl[i].serial_default, rl[i].baud, ptt_name(rl[i].ptt));
+        }
+        break;
+    }
+    case PICK_GPS: {
+        a->pick_n = dev_serial_list(dev_root(), "no GPS: the system clock", a->pick, DEV_MAX);
+        snprintf(a->pick[0].label, sizeof a->pick[0].label, "none");
+        char cat[160];
+        app_rig_port(a, cat, sizeof cat);
+        for (int i = 1; i < a->pick_n; ++i)                /* the radio's port can't be the GPS */
+            if (!strcmp(a->pick[i].value, cat)) snprintf(a->pick[i].desc, sizeof a->pick[i].desc, "the radio's CAT port");
+        break;
+    }
+    case PICK_GPSBAUD: {
+        static const int gb[] = {4800, 9600, 19200, 38400, 57600, 115200};
+        a->pick_n = 0;
+        for (size_t i = 0; i < sizeof gb / sizeof *gb && a->pick_n < DEV_MAX; ++i) {
+            dev_opt_t *o = &a->pick[a->pick_n++];
+            snprintf(o->value, sizeof o->value, "%d", gb[i]);
+            snprintf(o->label, sizeof o->label, "%d baud", gb[i]);
+            snprintf(o->desc, sizeof o->desc, "%s", gb[i] == 9600 ? "most USB / serial GPS receivers" : gb[i] == 4800 ? "older NMEA receivers"
+                                                    : gb[i] == 115200 ? "e.g. ATGM336H modules" : "set to match the receiver");
         }
         break;
     }
@@ -878,7 +937,7 @@ static void fill_picker(app_t *a)
         break;
     }
     }
-    if (a->pick_kind > 0 && a->pick_kind != PICK_BAUD && a->pick_n < DEV_MAX) {   /* "Rescan" row on top */
+    if (a->pick_kind > 0 && a->pick_kind != PICK_BAUD && a->pick_kind != PICK_GPSBAUD && a->pick_n < DEV_MAX) {   /* "Rescan" row on top */
         memmove(&a->pick[1], &a->pick[0], sizeof a->pick[0] * a->pick_n);
         snprintf(a->pick[0].value, sizeof a->pick[0].value, "%s", PICK_RESCAN);
         snprintf(a->pick[0].label, sizeof a->pick[0].label, "<< Rescan >>");
@@ -887,14 +946,15 @@ static void fill_picker(app_t *a)
     }
     /* put the cursor on the current choice */
     const char *cur = pick_current(a);
-    a->pick_sel = a->pick_kind > 0 && a->pick_kind != PICK_BAUD ? 1 : 0;   /* "auto" when nothing else matches */
+    a->pick_sel = a->pick_kind > 0 && a->pick_kind != PICK_BAUD && a->pick_kind != PICK_GPSBAUD ? 1 : 0;   /* "auto" when nothing else matches */
     for (int i = 0; i < a->pick_n; ++i)
         if (!strcmp(a->pick[i].value, cur) || (cur[0] && !strcmp(a->pick[i].label, cur))) a->pick_sel = i;
 }
 
 static void open_picker(app_t *a, int menu_item)
 {
-    a->pick_kind = menu_item == MI_RADIO ? 0 : menu_item == MI_PORT ? 1 : menu_item == MI_BAUD ? PICK_BAUD : menu_item == MI_AIN ? 2 : 3;
+    a->pick_kind = menu_item == MI_RADIO ? 0 : menu_item == MI_PORT ? 1 : menu_item == MI_BAUD ? PICK_BAUD
+                 : menu_item == MI_GPS ? PICK_GPS : menu_item == MI_GPSBAUD ? PICK_GPSBAUD : menu_item == MI_AIN ? 2 : 3;
     fill_picker(a);
     a->screen = 4;
 }
@@ -914,6 +974,8 @@ static void picker_apply(app_t *a)
     case 0: app_use_radio(a, v); break;
     case 1: app_use_rig_device(a, v); break;
     case PICK_BAUD: app_use_rig_baud(a, atoi(v)); break;
+    case PICK_GPS: app_use_gps(a, v, 0); break;
+    case PICK_GPSBAUD: app_use_gps(a, NULL, atoi(v)); break;
     case 2: app_use_audio(a, v, NULL); break;
     default: app_use_audio(a, NULL, v);
     }
@@ -928,8 +990,8 @@ static void render_picker(app_t *a, surface_t *s, int big)
     gfx_text(s, 2 * sc, 2 * sc, k_pick_title[a->pick_kind], C_MAGENTA, sc);
     gfx_text(s, s->w - gfx_text_w("ESC back", 1) - 4, 2 * sc, "ESC back", C_DIM, 1);
     gfx_hgrad(s, 0, 12 * sc, s->w, 1, C_MAGENTA, C_CYAN);
-    if (a->pick_kind > 0 && a->pick_kind != PICK_BAUD && a->pick_n <= 2) {
-        const char *what = a->pick_kind == 1 ? "no USB serial ports found" : a->pick_kind == 2 ? "nothing that records found" : "nothing that plays found";
+    if (a->pick_kind > 0 && a->pick_kind != PICK_BAUD && a->pick_kind != PICK_GPSBAUD && a->pick_n <= 2) {
+        const char *what = a->pick_kind == 1 || a->pick_kind == PICK_GPS ? "no USB serial ports found" : a->pick_kind == 2 ? "nothing that records found" : "nothing that plays found";
         gfx_text(s, 8, s->h - 34 * sc, what, C_ORANGE, sc);
         gfx_text(s, 8, s->h - 24 * sc, "plug the radio in, then Rescan", C_DIM, sc);
     }
@@ -948,7 +1010,7 @@ static void render_picker(app_t *a, surface_t *s, int big)
         if (is_cur) gfx_text(s, s->w - gfx_text_w("in use", sc) - 6 * sc, y, "in use", C_MINT, sc);
         gfx_text_n(s, 8 * sc, y + 10 * sc, o->desc, cols, C_DIM, sc);
     }
-    gfx_text(s, 4, s->h - 10, a->pick_kind == PICK_BAUD ? "ENTER use  then Setup > Save settings" : "ENTER use  R rescan  then Setup > Save settings", C_FAINT, 1);
+    gfx_text(s, 4, s->h - 10, a->pick_kind == PICK_BAUD || a->pick_kind == PICK_GPSBAUD ? "ENTER use  then Setup > Save settings" : "ENTER use  R rescan  then Setup > Save settings", C_FAINT, 1);
 }
 
 static void menu_change(app_t *a, int dir)
@@ -959,7 +1021,7 @@ static void menu_change(app_t *a, int dir)
     case MI_MODE: app_set_mode(a, (op_mode_t)((a->mode + MODE_COUNT + dir) % MODE_COUNT)); break;
     case MI_SUB: a->js8_sub = (a->js8_sub + 4 + dir) % 4; break;
     case MI_BAND: app_step_band(a, dir); break;
-    case MI_RADIO: case MI_PORT: case MI_BAUD: case MI_AIN: case MI_AOUT: open_picker(a, a->menu_sel); break;
+    case MI_RADIO: case MI_PORT: case MI_BAUD: case MI_GPS: case MI_GPSBAUD: case MI_AIN: case MI_AOUT: open_picker(a, a->menu_sel); break;
     case MI_TXL: a->cfg.tx_level = (float)fmax(0.05, fmin(1.0, a->cfg.tx_level + dir * 0.05)); break;
     case MI_WPWR: {
         static const int v[] = {0,3,7,10,13,17,20,23,27,30,33,37,40,43,47};

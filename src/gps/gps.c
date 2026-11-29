@@ -121,7 +121,8 @@ static int open_serial(const char *dev, int baud)
     struct termios t;
     tcgetattr(fd, &t);
     cfmakeraw(&t);
-    speed_t sp = baud == 9600 ? B9600 : baud == 38400 ? B38400 : baud == 57600 ? B57600 : B115200;
+    speed_t sp = baud == 4800 ? B4800 : baud == 9600 ? B9600 : baud == 19200 ? B19200 : baud == 38400 ? B38400
+               : baud == 57600 ? B57600 : B115200;
     cfsetispeed(&t, sp);
     cfsetospeed(&t, sp);
     t.c_cflag |= CLOCAL | CREAD;
@@ -174,6 +175,9 @@ void gps_stop(void)
     pthread_join(g_thr, NULL);
     close(g_fd);
     g_fd = -1;
+    pthread_mutex_lock(&g_lock);
+    memset(&g_st, 0, sizeof g_st);                       /* no fix until the next receiver says so */
+    pthread_mutex_unlock(&g_lock);
 }
 
 void gps_get(gps_state_t *out)

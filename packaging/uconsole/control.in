@@ -1,0 +1,21 @@
+Package: qso-zero-uconsole
+Version: @VERSION@
+Architecture: @ARCH@
+Maintainer: CzarD0mn <CzarD0mn@users.noreply.github.com>
+Installed-Size: @SIZE@
+Depends: libc6 (>= @GLIBC@), libhamlib-utils, libsdl2-2.0-0
+Recommends: libasound2 | libasound2t64, libssl3 | libssl3t64 | libssl1.1
+Conflicts: qso-zero
+Replaces: qso-zero
+Provides: qso-zero
+Section: hamradio
+Priority: optional
+Homepage: https://github.com/CzarD0mn/QSO-Zero
+Description: FT8, FT4, JS8 and WSPR station for QRP radios on the ClockworkPi uConsole
+ The QSO-Zero weak-signal digital-mode station, built for the ClockworkPi
+ uConsole: the same program as the Cardputer Zero version, in a full-screen
+ 1280x720 window on the desktop. FT8 and FT4 with auto-sequencing, a native
+ JS8 implementation (JS8Call compatible) with optional auto-replies, WSPR
+ beacon/receive with wsprnet upload, PSKReporter spots, ADIF logging with
+ optional QRZ Logbook / Wavelog uploads. Drives QRP Labs QMX/QMX+, Xiegu
+ G90/X6100/X6200, Yaesu FT-891 and Icom IC-705 through Hamlib.

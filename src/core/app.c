@@ -824,6 +824,29 @@ void app_use_rig_device(app_t *a, const char *dev)
     rig_reconnect(a);
 }
 
+/* GPS receiver: port ("" = none) and baud; restarts the reader. GPS time then
+ * disciplines the clock exactly as with the Cardputer's Cap GPS. */
+void app_use_gps(app_t *a, const char *dev, int baud)
+{
+    if (dev) snprintf(a->cfg.gps_device, sizeof a->cfg.gps_device, "%s", dev);
+    if (baud > 0) a->cfg.gps_baud = baud;
+    char cat[160];
+    app_rig_port(a, cat, sizeof cat);
+    if (a->cfg.gps_device[0] && !strcmp(a->cfg.gps_device, cat)) {
+        a->cfg.gps_device[0] = 0;
+        if (g_hw) { gps_stop(); a->gps_ok = 0; }
+        app_status(a, "that port is the radio's CAT port - pick the GPS's own port");
+        return;
+    }
+    if (!g_hw) { app_status(a, "GPS %s", a->cfg.gps_device[0] ? a->cfg.gps_device : "none"); return; }
+    gps_stop();
+    a->gps_ok = 0;
+    if (!a->cfg.gps_device[0]) { qlog("gps", "GPS off"); app_status(a, "GPS off: system clock"); return; }
+    a->gps_ok = gps_start(a->cfg.gps_device, a->cfg.gps_baud, a->cfg.gps_latency_ms) == 0;
+    app_status(a, a->gps_ok ? "GPS on %s at %d baud: waiting for a fix" : "GPS: cannot open %s (in the dialout group?)",
+               a->cfg.gps_device, a->cfg.gps_baud);
+}
+
 /* CAT serial speed; 0 = the radio profile's default. Must match the radio's
  * own CAT baud menu setting (e.g. FT-891 menu 05-06 CAT RATE). */
 void app_use_rig_baud(app_t *a, int baud)
@@ -906,7 +929,7 @@ int app_init(app_t *a, const char *cfgpath, int hw)
         rig_connect(a);
         rig_install_safety();
         audio_connect(a);
-        a->gps_ok = gps_start(a->cfg.gps_device, a->cfg.gps_baud, a->cfg.gps_latency_ms) == 0;
+        a->gps_ok = a->cfg.gps_device[0] && gps_start(a->cfg.gps_device, a->cfg.gps_baud, a->cfg.gps_latency_ms) == 0;
         if (a->cfg.wsprnet_upload) uplink_start(a->cfg.wsprnet_host, 443, 80, my_call, my_grid);
         logbook_start(logbook_conf_path(), a->cfg.log_path);   /* QRZ / Wavelog, only if set up */
         pskr_start(a->cfg.pskreporter_host, a->cfg.pskreporter_port, my_call, my_grid, a->cfg.pskreporter_antenna);
@@ -1649,6 +1672,12 @@ static int handle_command(app_t *a, char *cmd)
         }
     }
     else if (!strcmp(cmd, "/port")) app_use_rig_device(a, strcmp(arg, "auto") ? arg : "");
+    else if (!strcmp(cmd, "/gps")) app_use_gps(a, (!strcasecmp(arg, "off") || !strcasecmp(arg, "none") || !arg[0]) ? "" : arg, 0);
+    else if (!strcmp(cmd, "/gpsbaud")) {
+        int b = atoi(arg);
+        if (b == 4800 || b == 9600 || b == 19200 || b == 38400 || b == 57600 || b == 115200) app_use_gps(a, NULL, b);
+        else app_status(a, "GPS baud: 4800, 9600, 19200, 38400, 57600 or 115200");
+    }
     else if (!strcmp(cmd, "/baud")) {
         int b = atoi(arg);
         if (!strcasecmp(arg, "auto") || b == 0) app_use_rig_baud(a, 0);

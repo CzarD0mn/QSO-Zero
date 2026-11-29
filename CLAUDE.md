@@ -28,6 +28,17 @@
   **fn + 1**, and there is a real **esc** key and a **ctrl** key.
 - Test keymap: `tests/data/tca8418_keypad_m5stack_keymap.map` (from a device).
 
+## Platforms (uconsole branch)
+- One source tree, two builds. `make` = Cardputer Zero (framebuffer `src/ui/fb.c`,
+  evdev keyboard `src/ui/input.c`, Cap GPS on /dev/serial0). `make PLATFORM=uconsole`
+  = ClockworkPi uConsole: `src/ui/sdlwin.c` replaces fb.c + input.c with a
+  full-screen SDL2 window (libSDL2 dlopen'd), `-DQSOZERO_UCONSOLE`, build dir
+  `build-uconsole/`, package `qso-zero-uconsole` (`make deb-uconsole`).
+- uConsole: no framebuffer / HDMI code (the desktop handles displays); GPS is
+  whatever USB / serial port the user picks (Setup > GPS port / GPS baud).
+- Keep both builds compiling and `make test` passing; platform differences go
+  behind `#ifdef QSOZERO_UCONSOLE`, nothing else forks.
+
 ## Working with the owner
 - Changes are built and tested locally first. Make an arm64 test package
   (`0.x.y~testN`) for the device, and **do not push to GitHub until the
