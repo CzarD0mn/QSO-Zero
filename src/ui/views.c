@@ -732,14 +732,14 @@ static void render_help(app_t *a, surface_t *s)
     (void)a;
     static const char *lines[] = {
 #ifdef QSOZERO_UCONSOLE
-        "KEYS (uConsole)  hold ESC: exit",
+        "KEYS (uConsole)  exit: the window's X",
         "ENTER   send / reply to selected",
         "arrows  up/down/left/right",
         "TAB     next mode (FT8 FT4 JS8 WSPR)",
-        "PgUp/PgDn  band up/down   ESC  setup",
+        "PgUp/PgDn  band up/down   ESC  setup/back",
         "^Q CQ   ^E JS8 heartbeat   ^X HALT TX",
         "^U tune  ^W WSPR beacon  ^T tools",
-        "commands start with /",
+        "F11 full screen / window   commands start with /",
 #else
         "KEYS (Cardputer Zero)  hold ESC: exit",
         "ENTER   send / reply to selected",

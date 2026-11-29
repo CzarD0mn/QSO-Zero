@@ -4,7 +4,7 @@ Architecture: @ARCH@
 Maintainer: CzarD0mn <CzarD0mn@users.noreply.github.com>
 Installed-Size: @SIZE@
 Depends: libc6 (>= @GLIBC@), libhamlib-utils, libsdl2-2.0-0
-Recommends: libasound2 | libasound2t64, libssl3 | libssl3t64 | libssl1.1
+Recommends: libasound2 | libasound2t64, libssl3 | libssl3t64 | libssl1.1, libdecor-0-0
 Conflicts: qso-zero
 Replaces: qso-zero
 Provides: qso-zero

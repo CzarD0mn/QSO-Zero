@@ -20,7 +20,7 @@ if [ "$1" = configure ]; then
 QSO-Zero (uConsole) installed: open it from the desktop menu (Ham Radio / Utilities).
   qso-zero-setup           create your config (callsign, radio)
   qso-zero-setup --check   see the radio ports and sound cards it finds
-  hold ESC for 1 s to exit
+  close the window (X) to exit; F11 = full screen
 
 MSG
 fi

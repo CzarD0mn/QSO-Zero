@@ -1,6 +1,6 @@
 /* uConsole window (src/ui/sdlwin.c):
  *   - SDL key / text events become the same keys as on the Cardputer
- *   - ESC: short press = back, held 1 s = exit; closing the window = exit
+ *   - ESC = back (no hold-to-exit); F11 = full screen; closing the window = exit
  *   - with SDL's offscreen driver: the window opens, the large layout is
  *     drawn, and events pushed into SDL come out of input_poll()          */
 #include <stdio.h>
@@ -65,11 +65,13 @@ int main(void)
         mk_text(e, "\xc3\xa9");
         CHECK(!sdlwin_translate(e, &k, &q), "non-ASCII text ignored (FT8 / JS8 are ASCII)");
         mk_key(e, 1, 27, 0, 0);
-        CHECK(sdlwin_translate(e, &k, &q) && k.key == K_ESC_HOLDING, "ESC down: \"hold to exit\" starts");
+        CHECK(sdlwin_translate(e, &k, &q) && k.key == K_ESC, "ESC: back, straight away");
         mk_key(e, 1, 27, 0, 1);
-        CHECK(!sdlwin_translate(e, &k, &q), "ESC auto-repeat ignored");
+        CHECK(!sdlwin_translate(e, &k, &q), "ESC auto-repeat ignored (holding it never exits)");
         mk_key(e, 0, 27, 0, 0);
-        CHECK(sdlwin_translate(e, &k, &q) && k.key == K_ESC, "ESC released quickly: back");
+        CHECK(!sdlwin_translate(e, &k, &q), "ESC release: nothing more");
+        mk_key(e, 1, 0x40000044, 0, 0);
+        CHECK(!sdlwin_translate(e, &k, &q), "F11 is for the window, not a key for the app");
         uint32_t qt = 0x100;
         memset(e, 0, 64); memcpy(e, &qt, 4);
         q = 0;
@@ -83,6 +85,7 @@ int main(void)
         fb_t fb;
         if (fb_open(&fb, "auto")) { printf("  skip  SDL2 or its offscreen driver not available here\n"); goto done; }
         CHECK(fb.w >= LARGE_W && !fb.rotate && !fb_hdmi_connected(), "window open, %dx%d: the large layout, no HDMI handling", fb.w, fb.h);
+        unsetenv("QSOZERO_WINDOWED");
         CHECK(input_open("auto") == 0 && input_device_count() == 1, "keyboard from the window");
         surface_t *s = surf_new(LARGE_W, LARGE_H);
         gfx_clear(s, 0xF800);
@@ -97,11 +100,13 @@ int main(void)
         int b = input_poll(&k, 100), kb = k.key, cb = k.ch;
         CHECK(a && ka == K_UP && b && kb == K_CHAR && cb == '7', "pushed events come out of input_poll in order");
         mk_key(e, 1, 27, 0, 0); sdlwin_push(e);
-        CHECK(input_poll(&k, 100) && k.key == K_ESC_HOLDING, "ESC held ...");
+        CHECK(input_poll(&k, 100) && k.key == K_ESC, "ESC pressed ...");
         sleep_s(1.1);
-        CHECK(input_poll(&k, 100) && k.key == K_ESC_HOLD, "... for 1 s: exit");
+        CHECK(!input_poll(&k, 100), "... and held 1 s: no exit (the window's X does that)");
         mk_key(e, 0, 27, 0, 0); sdlwin_push(e);
-        CHECK(!input_poll(&k, 50), "releasing after the exit fired sends nothing more");
+        CHECK(!input_poll(&k, 50), "released: nothing more");
+        mk_key(e, 1, 0x40000044, 0, 0); sdlwin_push(e);
+        CHECK(!input_poll(&k, 100), "F11: full screen <-> window, no key for the app");
         uint32_t qt = 0x100;
         memset(e, 0, 64); memcpy(e, &qt, 4);
         sdlwin_push(e);

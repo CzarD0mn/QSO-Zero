@@ -7,12 +7,14 @@
  * framebuffer or HDMI handling here.
  *
  * libSDL2 is loaded at run time (dlopen), like libssl in net/uplink.c, so
- * building needs no SDL headers. The window shows the 640x360 large layout
- * scaled to fill the screen (2x on the uConsole's 1280x720 panel), with keys
- * from SDL key / text events mapped to the same keyev_t the evdev reader
- * produces: arrows, PgUp/PgDn, Enter, Tab, Backspace, ctrl+letter, typed
- * characters, and ESC (short press = back, hold 1 s = exit). Closing the
- * window exits too. */
+ * building needs no SDL headers. It's an ordinary desktop window - title bar
+ * with minimize, maximize and close, resizable, mouse cursor shown - that
+ * opens maximized; F11 switches to full screen and back. The 640x360 large
+ * layout is scaled to fit (2x on the uConsole's 1280x720 panel in full screen;
+ * smoothly when the window isn't a whole multiple). Keys from SDL key / text
+ * events become the same keyev_t the evdev reader produces: arrows, PgUp/PgDn,
+ * Enter, Tab, Backspace, ctrl+letter, typed characters, and ESC = back.
+ * Closing the window (the X) exits; there is no hold-ESC-to-exit here. */
 #include "fb.h"
 #include "input.h"
 #include "sdlwin.h"
@@ -32,6 +34,8 @@
 #define SDL_WINDOWPOS_UNDEFINED 0x1FFF0000
 #define SDL_WINDOW_FULLSCREEN_DESKTOP 0x1001u
 #define SDL_WINDOW_SHOWN 0x4u
+#define SDL_WINDOW_RESIZABLE 0x20u
+#define SDL_WINDOW_MAXIMIZED 0x80u
 #define SDL_PIXELFORMAT_RGB565 0x15151002u
 #define SDL_TEXTUREACCESS_STREAMING 1
 
@@ -60,6 +64,11 @@ static struct {
     int (*ShowCursor)(int);
     void (*GetWindowSize)(void *, int *, int *);
     int (*PushEvent)(void *);
+    int (*SetWindowFullscreen)(void *, uint32_t);
+    uint32_t (*GetWindowFlags)(void *);
+    void (*SetWindowMinimumSize)(void *, int, int);
+    int (*GetRendererOutputSize)(void *, int *, int *);
+    int (*SetTextureScaleMode)(void *, int);       /* SDL 2.0.12+, optional */
 } S;
 
 static void *g_win, *g_ren, *g_tex;
@@ -76,7 +85,9 @@ static int sdl_load(void)
     SYM(DestroyRenderer) SYM(RenderSetLogicalSize) SYM(RenderSetIntegerScale) SYM(CreateTexture) SYM(DestroyTexture)
     SYM(UpdateTexture) SYM(SetRenderDrawColor) SYM(RenderClear) SYM(RenderCopy) SYM(RenderPresent)
     SYM(WaitEventTimeout) SYM(PollEvent) SYM(StartTextInput) SYM(ShowCursor) SYM(GetWindowSize) SYM(PushEvent)
+    SYM(SetWindowFullscreen) SYM(GetWindowFlags) SYM(SetWindowMinimumSize) SYM(GetRendererOutputSize)
 #undef SYM
+    *(void **)&S.SetTextureScaleMode = dlsym(S.h, "SDL_SetTextureScaleMode");
     return 0;
 }
 
@@ -95,14 +106,19 @@ int fb_open(fb_t *fb, const char *want)
     S.SetHint("SDL_RENDER_SCALE_QUALITY", "0");      /* crisp pixels when scaled */
     S.SetHint("SDL_VIDEO_X11_NET_WM_BYPASS_COMPOSITOR", "0");
     if (S.Init(SDL_INIT_VIDEO)) { qlog("display", "SDL_Init: %s", S.GetError()); return -1; }
-    g_win = S.CreateWindow("QSO-Zero", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, 2 * LARGE_W, 2 * LARGE_H,
-                           SDL_WINDOW_SHOWN | (getenv("QSOZERO_WINDOWED") ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP));
+    /* a normal window with the desktop's title bar (minimize / maximize /
+     * close), opened maximized; QSOZERO_FULLSCREEN=1 starts in full screen */
+    uint32_t fl = SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE;
+    if (getenv("QSOZERO_FULLSCREEN")) fl |= SDL_WINDOW_FULLSCREEN_DESKTOP;
+    else if (!getenv("QSOZERO_WINDOWED")) fl |= SDL_WINDOW_MAXIMIZED;
+    g_win = S.CreateWindow("QSO-Zero", SDL_WINDOWPOS_UNDEFINED, SDL_WINDOWPOS_UNDEFINED, 2 * LARGE_W, 2 * LARGE_H, fl);
     if (!g_win) { qlog("display", "SDL window: %s", S.GetError()); S.Quit(); return -1; }
     g_ren = S.CreateRenderer(g_win, -1, 0);
     if (!g_ren) { qlog("display", "SDL renderer: %s", S.GetError()); S.DestroyWindow(g_win); S.Quit(); return -1; }
-    S.RenderSetLogicalSize(g_ren, LARGE_W, LARGE_H);   /* letterboxed, whole-number scale */
-    S.RenderSetIntegerScale(g_ren, 1);
-    S.ShowCursor(0);
+    S.RenderSetLogicalSize(g_ren, LARGE_W, LARGE_H);   /* letterboxed, any size */
+    S.RenderSetIntegerScale(g_ren, 0);
+    S.SetWindowMinimumSize(g_win, LARGE_W, LARGE_H);
+    S.ShowCursor(1);                                    /* the mouse works the title bar */
     S.StartTextInput();
     int w = 0, h = 0;
     S.GetWindowSize(g_win, &w, &h);
@@ -137,6 +153,12 @@ void fb_present(fb_t *fb, const surface_t *s)
         if (!g_tex) { qlog("display", "SDL texture: %s", S.GetError()); return; }
         if (s->w != LARGE_W || s->h != LARGE_H) S.RenderSetLogicalSize(g_ren, s->w, s->h);
     }
+    if (S.SetTextureScaleMode) {                         /* crisp at 2x, 3x ..., smooth in between */
+        int ow = 0, oh = 0;
+        S.GetRendererOutputSize(g_ren, &ow, &oh);
+        int whole = ow > 0 && oh > 0 && ((ow * s->h <= oh * s->w) ? ow % s->w == 0 : oh % s->h == 0);
+        S.SetTextureScaleMode(g_tex, whole ? 0 : 1);     /* 0 nearest, 1 linear */
+    }
     S.UpdateTexture(g_tex, NULL, s->px, s->w * 2);
     S.SetRenderDrawColor(g_ren, 0, 0, 0, 255);
     S.RenderClear(g_ren);
@@ -156,16 +178,7 @@ void fb_present(fb_t *fb, const surface_t *s)
 #define EV_TEXT 0x303u
 #define K_SDL(x) (0x40000000 | (x))
 
-static double g_esc_t0;
-static int g_esc_down, g_esc_fired;
-static int g_redraw;
-
-static double now_s(void)
-{
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec + ts.tv_nsec / 1e9;
-}
+static int g_redraw, g_toggle_fs;
 
 static int mods_of(uint16_t m)
 {
@@ -192,19 +205,13 @@ int sdlwin_translate(const uint8_t *e, keyev_t *ev, int *quit)
     memcpy(&sym, e + 20, 4);
     memcpy(&mod, e + 24, 2);
     int repeat = e[13], mods = mods_of(mod);
-    if (sym == 27) {                                     /* ESC: short = back, hold = exit */
-        if (type == EV_KEYDOWN && !repeat && !g_esc_down) {
-            g_esc_down = 1; g_esc_fired = 0; g_esc_t0 = now_s();
-            *ev = (keyev_t){.key = K_ESC_HOLDING, .mods = mods};
-            return 1;
-        }
-        if (type == EV_KEYUP && g_esc_down) {
-            g_esc_down = 0;
-            if (!g_esc_fired) { *ev = (keyev_t){.key = K_ESC, .mods = mods}; return 1; }
-        }
-        return 0;
-    }
     if (type == EV_KEYUP) return 0;
+    if (sym == 27) {                                     /* ESC = back (the window's X exits) */
+        if (repeat) return 0;
+        *ev = (keyev_t){.key = K_ESC, .mods = mods};
+        return 1;
+    }
+    if (sym == K_SDL(0x44)) { g_toggle_fs = 1; return 0; }   /* F11: full screen <-> window */
     ev->mods = mods;
     switch (sym) {
     case 13: case K_SDL(0x58): ev->key = K_ENTER; return 1;
@@ -244,17 +251,19 @@ int sdlwin_quit_requested(void) { return g_quit_req; }
 int input_poll(keyev_t *ev, int timeout_ms)
 {
     if (!g_win) { struct timespec ts = {0, timeout_ms * 1000000L}; nanosleep(&ts, NULL); return 0; }
-    if (g_esc_down && !g_esc_fired && now_s() - g_esc_t0 >= ESC_HOLD_S) {
-        g_esc_fired = 1;
-        *ev = (keyev_t){.key = K_ESC_HOLD};
-        return 1;
-    }
-    if (g_esc_down && timeout_ms > 20) timeout_ms = 20;  /* watch the hold timer */
     uint8_t e[64];
     int got = S.WaitEventTimeout(e, timeout_ms);
     while (got) {
         int quit = 0;
-        if (sdlwin_translate(e, ev, &quit)) return 1;
+        int r = sdlwin_translate(e, ev, &quit);
+        if (g_toggle_fs) {                               /* F11 */
+            g_toggle_fs = 0;
+            int fs = (S.GetWindowFlags(g_win) & SDL_WINDOW_FULLSCREEN_DESKTOP) == SDL_WINDOW_FULLSCREEN_DESKTOP;
+            S.SetWindowFullscreen(g_win, fs ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+            qlog("display", "%s", fs ? "window (F11)" : "full screen (F11)");
+            g_redraw = 1;
+        }
+        if (r) return 1;
         if (quit) {                                      /* window closed, or SIGTERM / SIGINT (SDL turns them into quit) */
             if (g_quit_req) return 0;                    /* already said: once is enough */
             g_quit_req = 1;

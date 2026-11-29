@@ -142,7 +142,7 @@ Every key and command is in [Operations.md](Operations.md#keys).
 
 QSO-Zero also runs on the **ClockworkPi uConsole** (arm64, Debian Trixie), from the same source, as its own package, `qso-zero-uconsole`. It works the same: same modes, commands, settings files and logs. The differences:
 
-* **A full-screen window on the desktop** (Wayland or X11, through SDL2) instead of drawing to the framebuffer. It uses the large layout at 1280×720. Open it from the desktop menu (Ham Radio). Hold **esc** for one second, or close the window, to exit. The desktop handles rotation and any external monitor.
+* **A normal desktop window** (Wayland or X11, through SDL2) instead of drawing to the framebuffer, with the desktop's title bar: **minimize**, **maximize** and **close (×)**, which exits QSO-Zero. It opens maximized and can be resized; **F11** switches to full screen (the large layout at exactly 1280×720) and back. Open it from the desktop menu (Ham Radio). **esc** only means "back" here; there's no hold-esc-to-exit. The desktop handles rotation and any external monitor.
 * **The uConsole's own keyboard:** arrow keys, **PgUp / PgDn** for band up and down, **ctrl** shortcuts as on the Cardputer. `/` is typed directly.
 * **Any USB or serial GPS** instead of the Cap's: pick it in Setup › **GPS port**, and set **GPS baud** to match it (9600 for most receivers; 4800 to 115200 available). `/gps /dev/ttyACM0`, `/gps off` and `/gpsbaud 9600` do the same. GPS time sets QSO-Zero's clock and grid exactly as on the Cardputer. There's no GPS until you choose one.
 * Needs `libsdl2-2.0-0` (installed with the package). Only the `dialout` and `audio` groups are needed; `qso-zero-setup` adds them.
