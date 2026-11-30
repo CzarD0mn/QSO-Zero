@@ -536,9 +536,16 @@ static void menu_value(app_t *a, int i, char *out)
             char n[48];
             gps_state_t g;
             gps_get(&g);
-            if (!strncmp(a->cfg.gps_device, "gpsd", 4)) snprintf(n, sizeof n, "gpsd");
+            if (!strncmp(a->cfg.gps_device, "gpsd:/", 6)) {
+                char sn[40];
+                dev_short_name(dev_root(), a->cfg.gps_device + 5, sn, sizeof sn);
+                snprintf(n, sizeof n, "gpsd %s", sn);
+            } else if (!strncmp(a->cfg.gps_device, "gpsd", 4)) snprintf(n, sizeof n, "gpsd");
             else dev_short_name(dev_root(), a->cfg.gps_device, n, sizeof n);
-            snprintf(out, 64, "%s  %s", n, !a->gps_ok ? "not open" : g.fix ? "fix" : g.time_valid ? "time, no fix" : "waiting");
+            const char *why = gps_error();
+            snprintf(out, 64, "%s  %s", n, !a->gps_ok ? (strstr(why, "in use") ? "busy" : strstr(why, "permission") ? "no permission"
+                                                       : strstr(why, "not there") ? "unplugged" : strstr(why, "gpsd") ? "no gpsd" : "not open")
+                                           : g.fix ? "fix" : g.time_valid ? "time, no fix" : "waiting");
         }
         break;
     case MI_GPSBAUD:
@@ -928,6 +935,19 @@ static void fill_picker(app_t *a)
             snprintf(a->pick[1].label, sizeof a->pick[1].label, "gpsd (shared)");
             snprintf(a->pick[1].desc, sizeof a->pick[1].desc, "via gpsd: Meshtastic, Pat etc. keep the GPS too");
             ++a->pick_n;
+            /* each GPS gpsd is reading, on its own: no mixing when it reads two */
+            char gp[6][64], gd[6][32];
+            int ng = gps_gpsd_devices(gp, gd, 6);
+            for (int k = 0; k < ng && a->pick_n < DEV_MAX; ++k) {
+                memmove(&a->pick[3 + k], &a->pick[2 + k], sizeof a->pick[0] * (a->pick_n - 2 - k));
+                dev_opt_t *o = &a->pick[2 + k];
+                snprintf(o->value, sizeof o->value, "gpsd:%s", gp[k]);
+                char sn[40];
+                dev_short_name(dev_root(), gp[k], sn, sizeof sn);
+                snprintf(o->label, sizeof o->label, "gpsd: %s", sn);
+                snprintf(o->desc, sizeof o->desc, "via gpsd, only this GPS%s%s", gd[k][0] ? " - " : "", gd[k]);
+                ++a->pick_n;
+            }
         }
         a->pick_n = dev_uart_add(dev_root(), a->pick, a->pick_n, DEV_MAX);   /* e.g. the AIO v2's GPS */
 #endif

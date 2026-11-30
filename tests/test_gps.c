@@ -60,6 +60,32 @@ static void *fake_gpsd(void *arg)
     return NULL;
 }
 
+/* a stand-in gpsd with two GPS units: answers ?DEVICES, then records the WATCH */
+static char g_watch2[256];
+static void *fake_gpsd2(void *arg)
+{
+    (void)arg;
+    for (int c = 0; c < 2; ++c) {
+        int s = accept(g_lsock, NULL, NULL);
+        if (s < 0) return NULL;
+        char req[256] = "";
+        ssize_t r = recv(s, req, sizeof req - 1, 0);
+        if (r > 0 && strstr(req, "?DEVICES")) {
+            const char *dv = "{\"class\":\"VERSION\",\"release\":\"3.25\"}\r\n"
+                             "{\"class\":\"DEVICES\",\"devices\":[{\"class\":\"DEVICE\",\"path\":\"/dev/ttyAMA0\",\"driver\":\"NMEA0183\"},"
+                             "{\"class\":\"DEVICE\",\"path\":\"/dev/ttyACM3\",\"driver\":\"u-blox\"}]}\r\n";
+            send(s, dv, strlen(dv), MSG_NOSIGNAL);
+        } else if (r > 0) {
+            snprintf(g_watch2, sizeof g_watch2, "%s", req);
+            g_watch2[strcspn(g_watch2, "\n")] = 0;
+            struct timespec w = {1, 0};
+            nanosleep(&w, NULL);
+        }
+        close(s);
+    }
+    return NULL;
+}
+
 int main(void)
 {
     clk_init();
@@ -86,7 +112,8 @@ int main(void)
     gps_stop();
     gps_get(&g);
     CHECK(!g.fix && !g.time_valid, "GPS off (port changed): no stale fix left behind");
-    CHECK(gps_start("/dev/nonexistent-gps", 9600, 50) != 0, "a port that isn't there is reported, not hung on");
+    CHECK(gps_start("/dev/nonexistent-gps", 9600, 50) != 0 && strstr(gps_error(), "not there"),
+          "a port that isn't there is reported, with the reason: \"%s\"", gps_error());
     close(m);
 
     printf("[2] shared through gpsd (Meshtastic, Pat ... keep the GPS too)\n");
@@ -122,8 +149,32 @@ int main(void)
         gps_stop();
         pthread_join(t, NULL);
         close(g_lsock);
-        CHECK(gps_start("gpsd:127.0.0.1:1", 0, 50) != 0, "no gpsd listening: reported, not hung on");
+        CHECK(gps_start("gpsd:127.0.0.1:1", 0, 50) != 0 && strstr(gps_error(), "gpsd not answering"),
+              "no gpsd listening: reported, not hung on (\"%s\")", gps_error());
     }
+
+    printf("[3] gpsd reading two GPS units: list them, follow just one\n");
+    {
+        int ls = socket(AF_INET, SOCK_STREAM, 0), one = 1;
+        setsockopt(ls, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        struct sockaddr_in a = {.sin_family = AF_INET, .sin_port = htons(2947), .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+        if (bind(ls, (struct sockaddr *)&a, sizeof a) || listen(ls, 4)) { printf("  skip  port 2947 busy here\n"); goto done; }
+        g_lsock = ls;
+        pthread_t t;
+        pthread_create(&t, NULL, fake_gpsd2, NULL);
+        char p[6][64], d[6][32];
+        int n = gps_gpsd_devices(p, d, 6);
+        CHECK(n == 2 && !strcmp(p[0], "/dev/ttyAMA0") && !strcmp(p[1], "/dev/ttyACM3") && !strcmp(d[1], "u-blox"),
+              "gpsd's GPS units listed: %d (%s, %s %s)", n, n > 0 ? p[0] : "", n > 1 ? p[1] : "", n > 1 ? d[1] : "");
+        CHECK(gps_start("gpsd:/dev/ttyACM3", 0, 50) == 0, "following only /dev/ttyACM3 through gpsd");
+        struct timespec w = {1, 500000000};
+        nanosleep(&w, NULL);
+        CHECK(strstr(g_watch2, "\"device\":\"/dev/ttyACM3\"") != NULL, "asked gpsd for that GPS only: %s", g_watch2);
+        gps_stop();
+        pthread_join(t, NULL);
+        close(ls);
+    }
+done:
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails != 0;
 }

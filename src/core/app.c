@@ -843,11 +843,9 @@ void app_use_gps(app_t *a, const char *dev, int baud)
     a->gps_ok = 0;
     if (!a->cfg.gps_device[0]) { qlog("gps", "GPS off"); app_status(a, "GPS off: system clock"); return; }
     a->gps_ok = gps_start(a->cfg.gps_device, a->cfg.gps_baud, a->cfg.gps_latency_ms) == 0;
-    if (!strncmp(a->cfg.gps_device, "gpsd", 4))
-        app_status(a, a->gps_ok ? "GPS through gpsd (shared): waiting for a fix" : "GPS: gpsd not answering on 127.0.0.1:2947 (is gpsd running?)");
-    else
-        app_status(a, a->gps_ok ? "GPS on %s at %d baud: waiting for a fix" : "GPS: cannot open %s (in the dialout group?)",
-                   a->cfg.gps_device, a->cfg.gps_baud);
+    if (a->gps_ok && !strncmp(a->cfg.gps_device, "gpsd", 4)) app_status(a, "GPS through gpsd (shared): waiting for a fix");
+    else if (a->gps_ok) app_status(a, "GPS on %s at %d baud: waiting for a fix", a->cfg.gps_device, a->cfg.gps_baud);
+    else app_status(a, "GPS %s: %s", a->cfg.gps_device, gps_error());
 }
 
 /* CAT serial speed; 0 = the radio profile's default. Must match the radio's

@@ -24,6 +24,10 @@ static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static gps_state_t     g_st;
 static int             g_burst_used;   /* only one time sample per burst */
 static char            g_gpsd[96];     /* "host:port" when reading through gpsd, else "" */
+static char            g_gpsd_dev[96]; /* gpsd: only this GPS's sentences ("" = all) */
+static char            g_err[128];     /* why the last gps_start failed */
+
+const char *gps_error(void) { return g_err; }
 
 void latlon_to_grid(double lat, double lon, char g[7])
 {
@@ -121,7 +125,13 @@ void gps_feed_line(const char *line, double burst_start)
 static int open_serial(const char *dev, int baud)
 {
     int fd = open(dev, O_RDONLY | O_NOCTTY | O_NONBLOCK);
-    if (fd < 0) return -1;
+    if (fd < 0) {
+        int e = errno;
+        snprintf(g_err, sizeof g_err, "%s", e == EBUSY ? "in use by another program (gpsd? try GPS port: gpsd)"
+                                         : e == EACCES ? "permission denied (dialout group?)"
+                                         : e == ENOENT ? "not there (unplugged?)" : strerror(e));
+        return -1;
+    }
     struct termios t;
     tcgetattr(fd, &t);
     cfmakeraw(&t);
@@ -155,7 +165,9 @@ static int gpsd_connect(const char *hostport)
     }
     freeaddrinfo(res);
     if (fd < 0) return -1;
-    const char *w = "?WATCH={\"enable\":true,\"nmea\":true};\n";
+    char w[200];
+    if (g_gpsd_dev[0]) snprintf(w, sizeof w, "?WATCH={\"enable\":true,\"nmea\":true,\"device\":\"%s\"};\n", g_gpsd_dev);
+    else snprintf(w, sizeof w, "?WATCH={\"enable\":true,\"nmea\":true};\n");
     if (write(fd, w, strlen(w)) != (ssize_t)strlen(w)) { close(fd); return -1; }
     fcntl(fd, F_SETFL, O_NONBLOCK);
     return fd;
@@ -204,18 +216,28 @@ static void *gps_thread(void *arg)
 int gps_start(const char *dev, int baud, int latency_ms)
 {
     g_latency = latency_ms / 1000.0;
-    if (!strncmp(dev, "gpsd", 4) && (dev[4] == 0 || dev[4] == ':')) {   /* "gpsd" or "gpsd:host:port" */
-        snprintf(g_gpsd, sizeof g_gpsd, "%s", dev[4] == ':' ? dev + 5 : "127.0.0.1:2947");
+    g_err[0] = 0;
+    if (!strncmp(dev, "gpsd", 4) && (dev[4] == 0 || dev[4] == ':')) {
+        /* "gpsd" (every GPS gpsd reads), "gpsd:/dev/ttyACM3" (just that one),
+         * or "gpsd:host:port" (another gpsd) */
+        g_gpsd_dev[0] = 0;
+        if (dev[4] == ':' && dev[5] == '/') { snprintf(g_gpsd_dev, sizeof g_gpsd_dev, "%s", dev + 5); snprintf(g_gpsd, sizeof g_gpsd, "127.0.0.1:2947"); }
+        else snprintf(g_gpsd, sizeof g_gpsd, "%s", dev[4] == ':' ? dev + 5 : "127.0.0.1:2947");
         g_fd = gpsd_connect(g_gpsd);
-        if (g_fd < 0) { qlog("gps", "gpsd at %s not answering (is gpsd / gpsd.socket running?)", g_gpsd); return -1; }
-        qlog("gps", "reading NMEA from gpsd at %s (the GPS stays shared with other programs)", g_gpsd);
+        if (g_fd < 0) {
+            snprintf(g_err, sizeof g_err, "gpsd not answering on %s (is gpsd running?)", g_gpsd);
+            qlog("gps", "%s", g_err);
+            return -1;
+        }
+        qlog("gps", "reading NMEA from gpsd at %s%s%s (the GPS stays shared with other programs)", g_gpsd,
+             g_gpsd_dev[0] ? ", only " : "", g_gpsd_dev);
         g_run = 1;
         if (pthread_create(&g_thr, NULL, gps_thread, NULL)) { close(g_fd); g_fd = -1; return -1; }
         return 0;
     }
     g_gpsd[0] = 0;
     g_fd = open_serial(dev, baud);
-    if (g_fd < 0) { qlog("gps", "cannot open %s at %d baud", dev, baud); return -1; }
+    if (g_fd < 0) { qlog("gps", "cannot open %s at %d baud: %s", dev, baud, g_err); return -1; }
     qlog("gps", "reading %s at %d baud", dev, baud);
     g_run = 1;
     if (pthread_create(&g_thr, NULL, gps_thread, NULL)) { close(g_fd); g_fd = -1; return -1; }
@@ -232,6 +254,51 @@ void gps_stop(void)
     pthread_mutex_lock(&g_lock);
     memset(&g_st, 0, sizeof g_st);                       /* no fix until the next receiver says so */
     pthread_mutex_unlock(&g_lock);
+}
+
+/* the GPS units gpsd is reading right now (?DEVICES); short timeout, for Setup */
+int gps_gpsd_devices(char paths[][64], char drivers[][32], int max)
+{
+    int fd = -1, n = 0;
+    struct addrinfo hint = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM}, *res;
+    if (getaddrinfo("127.0.0.1", "2947", &hint, &res)) return 0;
+    fd = socket(res->ai_family, res->ai_socktype, 0);
+    if (fd >= 0) {
+        fcntl(fd, F_SETFL, O_NONBLOCK);
+        if (connect(fd, res->ai_addr, res->ai_addrlen) && errno != EINPROGRESS) { close(fd); fd = -1; }
+    }
+    freeaddrinfo(res);
+    if (fd < 0) return 0;
+    struct pollfd p = {.fd = fd, .events = POLLOUT};
+    if (poll(&p, 1, 300) != 1) { close(fd); return 0; }
+    const char *q = "?DEVICES;\n";
+    if (write(fd, q, strlen(q)) != (ssize_t)strlen(q)) { close(fd); return 0; }
+    char buf[4096];
+    size_t got = 0;
+    double t0 = clk_mono();
+    while (got < sizeof buf - 1 && clk_mono() - t0 < 0.6) {
+        p = (struct pollfd){.fd = fd, .events = POLLIN};
+        if (poll(&p, 1, 100) != 1) continue;
+        ssize_t r = read(fd, buf + got, sizeof buf - 1 - got);
+        if (r <= 0) break;
+        got += (size_t)r;
+        buf[got] = 0;
+        if (strstr(buf, "\"class\":\"DEVICES\"") && strstr(strstr(buf, "\"class\":\"DEVICES\""), "]}")) break;
+    }
+    close(fd);
+    buf[got] = 0;
+    const char *d = strstr(buf, "\"class\":\"DEVICES\"");
+    for (const char *s = d; s && n < max && (s = strstr(s, "\"path\":\"")); ) {
+        s += 8;
+        size_t l = strcspn(s, "\"");
+        snprintf(paths[n], 64, "%.*s", (int)(l < 63 ? l : 63), s);
+        drivers[n][0] = 0;
+        const char *e = strchr(s, '}'), *dr = strstr(s, "\"driver\":\"");
+        if (dr && (!e || dr < e)) { dr += 10; size_t dl = strcspn(dr, "\""); snprintf(drivers[n], 32, "%.*s", (int)(dl < 31 ? dl : 31), dr); }
+        ++n;
+        s += l;
+    }
+    return n;
 }
 
 void gps_get(gps_state_t *out)
