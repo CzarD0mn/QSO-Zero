@@ -1,7 +1,10 @@
 #include "gps.h"
 #include "core/log.h"
 #include "core/clock.h"
+#include <arpa/inet.h>
 #include <errno.h>
+#include <netdb.h>
+#include <sys/socket.h>
 #include <fcntl.h>
 #include <math.h>
 #include <poll.h>
@@ -20,6 +23,7 @@ static double          g_latency = 0.05;
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static gps_state_t     g_st;
 static int             g_burst_used;   /* only one time sample per burst */
+static char            g_gpsd[96];     /* "host:port" when reading through gpsd, else "" */
 
 void latlon_to_grid(double lat, double lon, char g[7])
 {
@@ -131,18 +135,58 @@ static int open_serial(const char *dev, int baud)
     return fd;
 }
 
+/* gpsd: the GPS shared with other programs (Meshtastic, Pat, ...). gpsd owns
+ * the serial port; we ask it for the raw NMEA sentences ("nmea":true), which
+ * go through the same parser and clock discipline as a serial GPS. */
+static int gpsd_connect(const char *hostport)
+{
+    char host[80] = "127.0.0.1", port[16] = "2947";
+    if (*hostport) {
+        const char *c = strrchr(hostport, ':');
+        if (c) { snprintf(host, sizeof host, "%.*s", (int)(c - hostport), hostport); snprintf(port, sizeof port, "%s", c + 1); }
+        else snprintf(host, sizeof host, "%s", hostport);
+    }
+    struct addrinfo hint = {.ai_family = AF_UNSPEC, .ai_socktype = SOCK_STREAM}, *res;
+    if (getaddrinfo(host, port, &hint, &res)) return -1;
+    int fd = -1;
+    for (struct addrinfo *ai = res; ai && fd < 0; ai = ai->ai_next) {
+        fd = socket(ai->ai_family, ai->ai_socktype, 0);
+        if (fd >= 0 && connect(fd, ai->ai_addr, ai->ai_addrlen)) { close(fd); fd = -1; }
+    }
+    freeaddrinfo(res);
+    if (fd < 0) return -1;
+    const char *w = "?WATCH={\"enable\":true,\"nmea\":true};\n";
+    if (write(fd, w, strlen(w)) != (ssize_t)strlen(w)) { close(fd); return -1; }
+    fcntl(fd, F_SETFL, O_NONBLOCK);
+    return fd;
+}
+
 static void *gps_thread(void *arg)
 {
     (void)arg;
     char line[160];
     size_t ll = 0;
-    double burst = 0, last_byte = 0;
+    double burst = 0, last_byte = 0, retry_at = 0;
     while (g_run) {
+        if (g_fd < 0) {                                  /* gpsd went away: reconnect every 5 s */
+            if (clk_mono() < retry_at) { usleep(200000); continue; }
+            g_fd = gpsd_connect(g_gpsd);
+            if (g_fd < 0) { retry_at = clk_mono() + 5; continue; }
+            qlog("gps", "gpsd %s: connected again", g_gpsd[0] ? g_gpsd : "127.0.0.1:2947");
+        }
         struct pollfd p = {.fd = g_fd, .events = POLLIN};
         if (poll(&p, 1, 200) <= 0) continue;
         char buf[256];
         ssize_t r = read(g_fd, buf, sizeof buf);
         double now = clk_mono();
+        if (r == 0 && g_gpsd[0] && g_fd >= 0) {          /* gpsd closed the connection */
+            qlog("gps", "gpsd closed the connection - retrying");
+            close(g_fd);
+            g_fd = -1;
+            retry_at = clk_mono() + 5;
+            ll = 0;
+            continue;
+        }
         if (r <= 0) continue;
         /* A gap of >300 ms means this read starts a new once-per-second burst. */
         if (now - last_byte > 0.3) { burst = now; g_burst_used = 0; }
@@ -160,6 +204,16 @@ static void *gps_thread(void *arg)
 int gps_start(const char *dev, int baud, int latency_ms)
 {
     g_latency = latency_ms / 1000.0;
+    if (!strncmp(dev, "gpsd", 4) && (dev[4] == 0 || dev[4] == ':')) {   /* "gpsd" or "gpsd:host:port" */
+        snprintf(g_gpsd, sizeof g_gpsd, "%s", dev[4] == ':' ? dev + 5 : "127.0.0.1:2947");
+        g_fd = gpsd_connect(g_gpsd);
+        if (g_fd < 0) { qlog("gps", "gpsd at %s not answering (is gpsd / gpsd.socket running?)", g_gpsd); return -1; }
+        qlog("gps", "reading NMEA from gpsd at %s (the GPS stays shared with other programs)", g_gpsd);
+        g_run = 1;
+        if (pthread_create(&g_thr, NULL, gps_thread, NULL)) { close(g_fd); g_fd = -1; return -1; }
+        return 0;
+    }
+    g_gpsd[0] = 0;
     g_fd = open_serial(dev, baud);
     if (g_fd < 0) { qlog("gps", "cannot open %s at %d baud", dev, baud); return -1; }
     qlog("gps", "reading %s at %d baud", dev, baud);
@@ -170,10 +224,10 @@ int gps_start(const char *dev, int baud, int latency_ms)
 
 void gps_stop(void)
 {
-    if (g_fd < 0) return;
+    if (!g_run) return;
     g_run = 0;
     pthread_join(g_thr, NULL);
-    close(g_fd);
+    if (g_fd >= 0) close(g_fd);
     g_fd = -1;
     pthread_mutex_lock(&g_lock);
     memset(&g_st, 0, sizeof g_st);                       /* no fix until the next receiver says so */

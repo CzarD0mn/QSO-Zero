@@ -2,7 +2,11 @@
  * Cap's UART): NMEA read through a real serial device (a pseudo-terminal)
  * at the chosen baud sets the clock and the grid, like the Cap GPS does.  */
 #define _GNU_SOURCE
+#include <arpa/inet.h>
 #include <fcntl.h>
+#include <netinet/in.h>
+#include <pthread.h>
+#include <sys/socket.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -26,6 +30,34 @@ static void rmc(time_t t, char *out, size_t n)
     unsigned cs = 0;
     for (const char *p = body; *p; ++p) cs ^= (unsigned char)*p;
     snprintf(out, n, "$%s*%02X\r\n", body, cs);
+}
+
+/* a stand-in gpsd: checks the WATCH request, then streams NMEA once a second;
+ * after `drop_after` sentences it closes the connection (gpsd restarting) */
+static int g_lsock, g_gpsd_port, g_watch_ok, g_conns;
+static time_t g_gps_t0;
+static void *fake_gpsd(void *arg)
+{
+    (void)arg;
+    for (int c = 0; c < 2; ++c) {
+        int s = accept(g_lsock, NULL, NULL);
+        if (s < 0) return NULL;
+        ++g_conns;
+        char req[200] = "";
+        ssize_t r = recv(s, req, sizeof req - 1, 0);
+        if (r > 0 && strstr(req, "?WATCH=") && strstr(req, "\"nmea\":true")) ++g_watch_ok;
+        const char *v = "{\"class\":\"VERSION\",\"release\":\"3.25\"}\r\n";
+        send(s, v, strlen(v), MSG_NOSIGNAL);
+        for (int i = 0; i < 3; ++i) {
+            char l[160];
+            rmc(g_gps_t0 + c * 10 + i, l, sizeof l);
+            send(s, l, strlen(l), MSG_NOSIGNAL);
+            struct timespec ts = {1, 0};
+            nanosleep(&ts, NULL);
+        }
+        close(s);                                        /* gpsd goes away */
+    }
+    return NULL;
 }
 
 int main(void)
@@ -56,6 +88,42 @@ int main(void)
     CHECK(!g.fix && !g.time_valid, "GPS off (port changed): no stale fix left behind");
     CHECK(gps_start("/dev/nonexistent-gps", 9600, 50) != 0, "a port that isn't there is reported, not hung on");
     close(m);
+
+    printf("[2] shared through gpsd (Meshtastic, Pat ... keep the GPS too)\n");
+    {
+        g_lsock = socket(AF_INET, SOCK_STREAM, 0);
+        int one = 1;
+        setsockopt(g_lsock, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+        struct sockaddr_in a = {.sin_family = AF_INET, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+        bind(g_lsock, (struct sockaddr *)&a, sizeof a);
+        socklen_t al = sizeof a;
+        getsockname(g_lsock, (struct sockaddr *)&a, &al);
+        g_gpsd_port = ntohs(a.sin_port);
+        listen(g_lsock, 4);
+        g_gps_t0 = time(NULL) + 3600;                     /* the same receiver time as [1] */
+        pthread_t t;
+        pthread_create(&t, NULL, fake_gpsd, NULL);
+        char dev[64];
+        snprintf(dev, sizeof dev, "gpsd:127.0.0.1:%d", g_gpsd_port);
+        CHECK(gps_start(dev, 0, 50) == 0, "connected to gpsd (%s)", dev);
+        double age0 = clk_age();                          /* since [1]'s last sample */
+        struct timespec ts = {2, 200000000};
+        nanosleep(&ts, NULL);
+        gps_state_t g;
+        gps_get(&g);
+        double off = clk_offset(), age = clk_age();
+        CHECK(g_watch_ok >= 1, "asked gpsd for raw NMEA (?WATCH nmea:true)");
+        CHECK(g.fix && !strncmp(g.grid, "FN31", 4), "fix and grid %s through gpsd (its JSON lines ignored)", g.grid);
+        CHECK(age < 1.5 && age < age0 && fabs(off - 3600) < 1.5, "gpsd's sentences keep the clock on GPS time (last sample %.1f s ago, offset %+.2f s)", age, off);
+        for (int i = 0; i < 12 && g_conns < 2; ++i) { struct timespec w = {1, 0}; nanosleep(&w, NULL); }
+        struct timespec w2 = {2, 0};
+        nanosleep(&w2, NULL);
+        CHECK(g_conns == 2 && g_watch_ok == 2, "gpsd restarted: reconnected and asked again (%d connections)", g_conns);
+        gps_stop();
+        pthread_join(t, NULL);
+        close(g_lsock);
+        CHECK(gps_start("gpsd:127.0.0.1:1", 0, 50) != 0, "no gpsd listening: reported, not hung on");
+    }
     printf(fails ? "%d FAILED\n" : "all passed\n", fails);
     return fails != 0;
 }

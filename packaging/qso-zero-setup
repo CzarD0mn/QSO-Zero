@@ -48,7 +48,8 @@ check() {
     done
     if [ "$UCONSOLE" = 1 ] && command -v systemctl >/dev/null; then
         if systemctl is-active --quiet gpsd 2>/dev/null || systemctl is-active --quiet gpsd.socket 2>/dev/null; then
-            warn "gpsd is running and may hold the GPS port: sudo systemctl stop gpsd gpsd.socket (or disable it) before using the GPS in QSO-Zero"
+            ok "gpsd is available: choose \"gpsd (shared)\" as QSO-Zero's GPS port so other programs (Meshtastic, Pat ...) keep the GPS too"
+            [ -r /etc/default/gpsd ] && info "gpsd reads: $(sed -n 's/^DEVICES=//p' /etc/default/gpsd | tr -d '"') (from /etc/default/gpsd)"
         fi
     fi
     echo "Sound cards"

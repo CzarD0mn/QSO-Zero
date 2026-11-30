@@ -446,6 +446,7 @@ int main(void)
             if (strstr(t.pick[i].label, "Type it in")) type = i;
         }
         CHECK(found && ama > 0 && type > 0, "GPS port picker lists the on-board UART and a \"Type it in\" row");
+        CHECK(found && !strcmp(t.pick[2].value, "gpsd") && strstr(t.pick[2].label, "shared"), "gpsd (shared) offered right after none");
         t.pick_sel = type;
         ui_key(&t, &en);
         CHECK(t.screen == 0 && !strcmp(t.input, "/gps "), "\"Type it in\": input line opens with \"/gps \"");

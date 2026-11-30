@@ -16,6 +16,8 @@ typedef struct {
 
 /* Start the reader thread. latency_ms is the typical delay between the UTC
  * second edge and the first byte of the NMEA burst (ATGM336H ~ 30-80 ms). */
+/* dev "gpsd" (or "gpsd:host:port"): read through gpsd on 127.0.0.1:2947, so
+ * the GPS stays shared with other programs; baud is then not used. */
 int  gps_start(const char *dev, int baud, int latency_ms);
 void gps_stop(void);
 void gps_get(gps_state_t *out);

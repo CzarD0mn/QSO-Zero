@@ -536,11 +536,15 @@ static void menu_value(app_t *a, int i, char *out)
             char n[48];
             gps_state_t g;
             gps_get(&g);
-            dev_short_name(dev_root(), a->cfg.gps_device, n, sizeof n);
+            if (!strncmp(a->cfg.gps_device, "gpsd", 4)) snprintf(n, sizeof n, "gpsd");
+            else dev_short_name(dev_root(), a->cfg.gps_device, n, sizeof n);
             snprintf(out, 64, "%s  %s", n, !a->gps_ok ? "not open" : g.fix ? "fix" : g.time_valid ? "time, no fix" : "waiting");
         }
         break;
-    case MI_GPSBAUD: snprintf(out, 64, "%d", a->cfg.gps_baud); break;
+    case MI_GPSBAUD:
+        if (!strncmp(a->cfg.gps_device, "gpsd", 4)) snprintf(out, 64, "set in gpsd");
+        else snprintf(out, 64, "%d", a->cfg.gps_baud);
+        break;
     case MI_ARESCAN: strcpy(out, a->audio_ok ? "ENTER" : "ENTER  (no audio)"); break;
     case MI_AINLVL: case MI_AOUTLVL: {
         const mixer_level_t *m = i == MI_AINLVL ? &a->mix_in : &a->mix_out;
@@ -641,7 +645,7 @@ static void render_menu(app_t *a, surface_t *s, int sc_large)
     const char *hint = (a->menu_sel == MI_RADIO || a->menu_sel == MI_PORT || a->menu_sel == MI_AIN || a->menu_sel == MI_AOUT)
                          ? "ENTER: choose from what's connected"
                      : a->menu_sel == MI_BAUD ? "ENTER: pick; must match the radio's CAT baud menu"
-                     : a->menu_sel == MI_GPS ? "ENTER: USB / serial GPS port (sets the clock and grid)"
+                     : a->menu_sel == MI_GPS ? "ENTER: gpsd (shared) or a USB / serial GPS port"
                      : a->menu_sel == MI_GPSBAUD ? "ENTER: pick; most GPS receivers use 9600"
                      : a->menu_sel == MI_ARESCAN ? "look for sound devices again and reconnect"
                      : a->menu_sel == MI_AINLVL ? (a->mix_in.ok ? "</> aim for 50-70% on the In signal bar" : a->mix_in.error)
@@ -787,7 +791,7 @@ static void render_help(app_t *a, surface_t *s)
         "/auto on|off  /hback on|off  /ghost 40|off",
         "/info TEXT  /status TEXT  /net  /upload",
 #ifdef QSOZERO_UCONSOLE
-        "/gps /dev/ttyACM0|off  /gpsbaud 9600",
+        "/gps gpsd|/dev/ttyAMA0|off  /gpsbaud 9600",
         "mouse: click = select, double-click = answer",
 #endif
     };
@@ -918,6 +922,13 @@ static void fill_picker(app_t *a)
     case PICK_GPS: {
         a->pick_n = dev_serial_list(dev_root(), "no GPS: the system clock", a->pick, DEV_MAX);
 #ifdef QSOZERO_UCONSOLE
+        if (a->pick_n < DEV_MAX) {                         /* gpsd: shares the GPS with other programs */
+            memmove(&a->pick[2], &a->pick[1], sizeof a->pick[0] * (a->pick_n - 1));
+            snprintf(a->pick[1].value, sizeof a->pick[1].value, "gpsd");
+            snprintf(a->pick[1].label, sizeof a->pick[1].label, "gpsd (shared)");
+            snprintf(a->pick[1].desc, sizeof a->pick[1].desc, "via gpsd: Meshtastic, Pat etc. keep the GPS too");
+            ++a->pick_n;
+        }
         a->pick_n = dev_uart_add(dev_root(), a->pick, a->pick_n, DEV_MAX);   /* e.g. the AIO v2's GPS */
 #endif
         snprintf(a->pick[0].label, sizeof a->pick[0].label, "none");
