@@ -54,6 +54,7 @@ int dev_uart_add(const char *root, dev_opt_t *o, int n, int max)
     FILE *mf = fopen(mp, "r");
     if (mf) { size_t k = fread(model, 1, sizeof model - 1, mf); model[k] = 0; fclose(mf); }
     const char *aio = strstr(model, "Compute Module 5") ? "ttyAMA0" : strstr(model, "Compute Module 4") ? "ttyS0" : "";
+    int pi5 = strstr(model, "Compute Module 5") || strstr(model, "Raspberry Pi 5");   /* ttyAMA10 = the debug UART */
     static const char *names[] = {"serial0", "serial1", "ttyAMA0", "ttyAMA1", "ttyAMA2", "ttyAMA3", "ttyAMA4", "ttyAMA5",
                                   "ttyAMA10", "ttyS0", "ttyS1"};
     for (size_t i = 0; i < sizeof names / sizeof *names && n < max; ++i) {
@@ -67,9 +68,12 @@ int dev_uart_add(const char *root, dev_opt_t *o, int n, int max)
         if (!strncmp(names[i], "serial", 6)) {           /* the alias: say which UART it is */
             link_target(root, dev, tgt, sizeof tgt);
             char d[96];
-            snprintf(d, sizeof d, "on-board UART alias%s%s", tgt[0] ? " -> " : "", tgt);
+            if (pi5 && strstr(tgt, "ttyAMA10")) snprintf(d, sizeof d, "alias -> %s: the debug UART, not a GPS", tgt);
+            else snprintf(d, sizeof d, "on-board UART alias%s%s", tgt[0] ? " -> " : "", tgt);
             set(&o[n++], dev, dev, d);
-        } else if (aio[0] && !strcmp(names[i], aio))
+        } else if (pi5 && !strcmp(names[i], "ttyAMA10"))
+            set(&o[n++], dev, dev, "the CM5 debug UART, not a GPS");
+        else if (aio[0] && !strcmp(names[i], aio))
             set(&o[n++], dev, dev, strstr(model, "Compute Module 5") ? "on-board UART: the AIO v2 GPS on a CM5" : "on-board UART: the AIO v2 GPS on a CM4");
         else set(&o[n++], dev, dev, "on-board UART (GPS on the serial pins)");
     }

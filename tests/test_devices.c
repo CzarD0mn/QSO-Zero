@@ -202,12 +202,19 @@ int main(void)
         CHECK(s0 >= 0 && strstr(u[s0].desc, "ttyAMA0"), "serial0 says which UART it is: \"%s\"", s0 >= 0 ? u[s0].desc : "");
         CHECK(dev_uart_add(r6, u, n, DEV_MAX) == n, "nothing listed twice");
         /* the AIO v2 GPS: ttyAMA0 on a CM5, ttyS0 on a CM4 */
-        snprintf(q, sizeof q, "mkdir -p %s/proc/device-tree && printf 'Raspberry Pi Compute Module 5 Rev 1.0' > %s/proc/device-tree/model", r6, r6);
+        snprintf(q, sizeof q, "mkdir -p %s/proc/device-tree && printf 'Raspberry Pi Compute Module 5 Rev 1.0' > %s/proc/device-tree/model && "
+                              "cd %s/dev && touch ttyAMA10 && rm serial0 && ln -s ttyAMA10 serial0", r6, r6, r6);
         if (system(q)) return 1;
         n = dev_uart_add(r6, u, n0, DEV_MAX);
         int c5 = 0, c4 = 0;
         for (int i = n0; i < n; ++i) { if (strstr(u[i].desc, "AIO v2 GPS on a CM5")) c5 = !strcmp(u[i].value, "/dev/ttyAMA0"); if (strstr(u[i].desc, "CM4")) c4 = 1; }
         CHECK(c5 && !c4, "CM5: /dev/ttyAMA0 marked as the AIO v2 GPS");
+        int dbg = 0, ali = 0;                            /* the owner's CM5: serial0 -> ttyAMA10, the debug UART */
+        for (int i = n0; i < n; ++i) {
+            if (!strcmp(u[i].value, "/dev/ttyAMA10") && strstr(u[i].desc, "debug UART")) dbg = 1;
+            if (!strcmp(u[i].value, "/dev/serial0") && strstr(u[i].desc, "debug UART")) ali = 1;
+        }
+        CHECK(dbg && ali, "CM5: ttyAMA10 and serial0 (-> ttyAMA10) labelled as the debug UART, not a GPS");
         snprintf(q, sizeof q, "printf 'Raspberry Pi Compute Module 4 Rev 1.1' > %s/proc/device-tree/model", r6);
         if (system(q)) return 1;
         n = dev_uart_add(r6, u, n0, DEV_MAX);
