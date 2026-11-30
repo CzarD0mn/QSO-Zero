@@ -340,8 +340,6 @@ static void meter(surface_t *s, int x, int y, int w, const char *label, float v,
 static void render_large_main(app_t *a, surface_t *s)
 {
     char buf[96];
-    int nb;
-    const band_t *bt = band_table(&nb);
     gfx_clear(s, C_BG);
 
     /* header with sun logo */
@@ -349,14 +347,8 @@ static void render_large_main(app_t *a, surface_t *s)
     draw_sun(s, 20, 24, 14);
     gfx_text(s, 40, 4, "QSO", C_MAGENTA, 2);
     gfx_text(s, 40 + 3 * 12, 4, "ZERO", C_CYAN, 2);
-    int x = gfx_chip(s, 128, 5, mode_name(a->mode), C_MAGENTA, C_BG, 2);
-    if (a->mode == MODE_JS8) x = gfx_chip(s, x + 4, 5, sub_short(a->js8_sub), C_PURPLE, C_BG, 2);
-    if (a->mode == MODE_JS8 && a->cfg.ghostnet) x = gfx_chip(s, x + 4, 5, "GHOSTNET", C_MAGENTA, C_BG, 2);
-    if (a->mode == MODE_JS8 && a->cfg.js8_autoreply) x = gfx_chip(s, x + 4, 5, "AUTO", C_MINT, C_BG, 2);
-    if (mode_is_ft(a->mode) && a->cfg.cq_only) x = gfx_chip(s, x + 4, 5, "CQ ONLY", C_SUN, C_BG, 2);
-    x = gfx_text(s, x + 8, 7, bt[a->band].name, C_CYAN, 2);
-    fmt_freq(a->dial_hz, buf);
-    gfx_text(s, x + 10, 7, buf, C_SUN, 2);
+    /* the mode, what's switched on (CQ ONLY, JS8 speed, GHOSTNET, AUTO) and
+     * the frequency are in the station panel, beside / under the callsign */
     fmt_utc(clk_now(), buf, 1);
     gfx_text(s, s->w - gfx_text_w(buf, 2) - 6, 7, buf, C_TEXT, 2);
     gfx_text(s, s->w - gfx_text_w(buf, 2) - 30, 11, "UTC", C_DIM, 1);
@@ -379,24 +371,43 @@ static void render_large_main(app_t *a, surface_t *s)
     gfx_fill(s, px, py - 1, pw, 132, C_PANEL);
     gfx_text(s, px + 6, py + 4, a->cfg.callsign, C_CYAN, 2);
     gfx_text(s, px + 6 + gfx_text_w(a->cfg.callsign, 2) + 10, py + 8, a->cfg.grid, C_SUN, 1);
-    gfx_text(s, px + 6, py + 24, a->radio->name, C_TEXT, 1);
+    fmt_freq(a->dial_hz, buf);                           /* the dial frequency, under the callsign */
+    gfx_text(s, px + 6, py + 24, buf, C_SUN, 2);
+    gfx_text(s, px + 6 + gfx_text_w(buf, 2) + 6, py + 28, "MHz", C_DIM, 1);
+    {   /* right side, across from the callsign: the mode, then what's on */
+        const char *mn = mode_name(a->mode);
+        gfx_text(s, px + pw - 6 - gfx_text_w(mn, 2), py + 4, mn, C_MAGENTA, 2);
+        const char *on[4];
+        uint16_t oc[4];
+        int n = 0;
+        if (a->mode == MODE_JS8) { on[n] = sub_short(a->js8_sub); oc[n++] = C_PURPLE; }
+        if (a->mode == MODE_JS8 && a->cfg.ghostnet) { on[n] = "GHOSTNET"; oc[n++] = C_MAGENTA; }
+        if (a->mode == MODE_JS8 && a->cfg.js8_autoreply) { on[n] = "AUTO"; oc[n++] = C_MINT; }
+        if (mode_is_ft(a->mode) && a->cfg.cq_only) { on[n] = "CQ ONLY"; oc[n++] = C_SUN; }
+        int rx = px + pw - 6;
+        for (int k = n - 1; k >= 0; --k) {               /* right-aligned, two spaces apart */
+            rx -= gfx_text_w(on[k], 1);
+            gfx_text(s, rx, py + 28, on[k], oc[k], 1);
+            rx -= gfx_text_w("  ", 1);
+        }
+    }
     snprintf(buf, sizeof buf, "RIG %s  PTT %s", a->rig_ok ? "ONLINE" : "OFFLINE", ptt_name(a->radio->ptt));
-    gfx_text(s, px + 6, py + 34, buf, a->rig_ok ? C_MINT : C_ORANGE, 1);
+    gfx_text(s, px + 6, py + 43, buf, a->rig_ok ? C_MINT : C_ORANGE, 1);
     gps_state_t g;
     gps_get(&g);
     if (clk_source() == CLK_GPS)
         snprintf(buf, sizeof buf, "GPS %s %d sats  clk %+.3fs", g.fix ? "FIX" : "NOFIX", g.sats, clk_offset());
     else
         snprintf(buf, sizeof buf, "CLOCK: system (no GPS time)");
-    gfx_text(s, px + 6, py + 44, buf, clk_locked() ? C_MINT : C_ORANGE, 1);
+    gfx_text(s, px + 6, py + 52, buf, clk_locked() ? C_MINT : C_ORANGE, 1);
 
     float lvl = audio_rx_level();
     snprintf(buf, sizeof buf, "%3.0f%%", lvl * 100);
-    meter(s, px + 6, py + 58, pw - 12, "RX", lvl / 0.7f, lvl > 0.7f ? C_RED : C_MINT, buf);
+    meter(s, px + 6, py + 63, pw - 12, "RX", lvl / 0.7f, lvl > 0.7f ? C_RED : C_MINT, buf);
     snprintf(buf, sizeof buf, "%3.0f%%", a->cfg.tx_level * 100);
-    meter(s, px + 6, py + 68, pw - 12, "TXL", a->cfg.tx_level, C_MAGENTA, buf);
+    meter(s, px + 6, py + 73, pw - 12, "TXL", a->cfg.tx_level, C_MAGENTA, buf);
     snprintf(buf, sizeof buf, "%.1f", a->swr);
-    meter(s, px + 6, py + 78, pw - 12, "SWR", a->tx_active ? (a->swr - 1) / 2 : 0, a->swr > 2 ? C_RED : C_CYAN, a->tx_active ? buf : "--");
+    meter(s, px + 6, py + 83, pw - 12, "SWR", a->tx_active ? (a->swr - 1) / 2 : 0, a->swr > 2 ? C_RED : C_CYAN, a->tx_active ? buf : "--");
 
     const char *seqn[] = {"idle", "calling CQ", "calling", "sent report", "sent R-report", "sent RR73", "sent 73"};
     if (mode_is_ft(a->mode) && a->seq.st != SEQ_IDLE)
@@ -407,18 +418,23 @@ static void render_large_main(app_t *a, surface_t *s)
         snprintf(buf, sizeof buf, "AUTO-REPLY on%s  sent %d  queue %d", a->cfg.js8_hb_ack ? " +HB ACK" : "", a->autoreplies, a->ntxq);
     else
         snprintf(buf, sizeof buf, "TX queue: %d", a->ntxq);
-    gfx_text(s, px + 6, py + 94, buf, a->ntxq ? C_PINK : C_DIM, 1);
+    gfx_text(s, px + 6, py + 98, buf, a->ntxq ? C_PINK : C_DIM, 1);
     snprintf(buf, sizeof buf, "RX %4d Hz   TX %4d Hz   decode %.0f ms", a->rx_off, a->tx_off, a->last_decode_ms);
-    gfx_text(s, px + 6, py + 106, buf, C_DIM, 1);
+    gfx_text(s, px + 6, py + 110, buf, C_DIM, 1);
     if (a->mode == MODE_WSPR && a->cfg.wsprnet_upload) {
         uplink_stats_t u;
         uplink_get(&u);
         snprintf(buf, sizeof buf, "wsprnet: %s  sent %d%s  dropped %d", u.last_check == 0 ? "checking" : u.online ? "ONLINE" : "offline",
                  u.sent_https + u.sent_http, u.sent_http ? " (http)" : u.sent_https ? " (https)" : "", u.dropped);
-        gfx_text(s, px + 6, py + 118, buf, u.online ? C_MINT : C_DIM, 1);
+        gfx_text(s, px + 6, py + 121, buf, u.online ? C_MINT : C_DIM, 1);
     }
-    if (a->tx_active) gfx_chip(s, px + pw - 40, py + 4, "TX", C_RED, C_BG, 2);
-    else if (a->decoding) gfx_chip(s, px + pw - 52, py + 4, "DEC", C_PURPLE, C_BG, 2);
+    {   /* TX / DEC, just left of the mode name */
+        const char *ind = a->tx_active ? "TX" : a->decoding ? "DEC" : NULL;
+        if (ind) {
+            int cx = px + pw - 6 - gfx_text_w(mode_name(a->mode), 2) - 8 - (gfx_text_w(ind, 2) + 6);
+            gfx_chip(s, cx, py + 3, ind, a->tx_active ? C_RED : C_PURPLE, C_BG, 2);
+        }
+    }
 
     /* decode table */
     int ty = 176;
