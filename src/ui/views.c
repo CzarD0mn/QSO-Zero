@@ -206,14 +206,21 @@ static void list_empty_msg(app_t *a, surface_t *s, int x, int y)
 }
 
 /* Large layout, FT8 / FT4 / WSPR: two columns. The newest decode is at the
- * top of the left column; the list reads down and carries on at the top of
- * the right column with older ones. If the selected line is older than what
+ * bottom of the left column; older ones rise to the top left, then carry on
+ * from the bottom of the right column up to the top right. Up / down work as
+ * in the single list (up = older). If the selected line is older than what
  * fits, the view moves to keep it on screen. */
-static int g_two_col;                                    /* the last frame used two columns: up/down swap */
+
+/* which decode sits in each cell of the two-column view (for left / right);
+ * g_cells_ok is 0 when the last frame used a single list */
+static int g_cell[2][32], g_cell_rows, g_cells_ok;
 
 static void draw_list_2col(app_t *a, surface_t *s, int x, int y, int w, int rows)
 {
     g_nhits = 0;
+    g_cells_ok = 1;
+    g_cell_rows = rows < 32 ? rows : 32;
+    for (int c = 0; c < 2; ++c) for (int r = 0; r < 32; ++r) g_cell[c][r] = -1;
     int gap = 10, cw = (w - gap) / 2;
     int vis[MAX_LINES], nv = 0, selp = -1;
     for (int i = a->nlines - 1; i >= 0; --i)                /* newest first */
@@ -223,7 +230,8 @@ static void draw_list_2col(app_t *a, surface_t *s, int x, int y, int w, int rows
     int cap = 2 * rows, start = selp >= cap ? selp - cap + 1 : 0;
     gfx_vline(s, x + cw + gap / 2, y - 1, rows * FONT_H, C_GRID);   /* the column divider */
     for (int k = 0; k < cap && start + k < nv; ++k) {
-        int col = k / rows, row = k % rows;
+        int col = k / rows, row = rows - 1 - k % rows;    /* bottom up, left column first */
+        if (row < 32) g_cell[col][row] = vis[start + k];
         draw_row(a, s, vis[start + k], x + col * (cw + gap), y + row * FONT_H, cw, 1, 1);
     }
 }
@@ -231,6 +239,7 @@ static void draw_list_2col(app_t *a, surface_t *s, int x, int y, int w, int rows
 static void draw_list(app_t *a, surface_t *s, int x, int y, int w, int rows, int wide)
 {
     g_nhits = 0;
+    g_cells_ok = 0;
     int cols = w / FONT_W;
     int prew = wide ? 21 : 9;               /* prefix columns */
     int room = cols - prew - 1;
@@ -327,7 +336,6 @@ static void render_compact_main(app_t *a, surface_t *s)
 
     draw_waterfall(a, s, 0, 12, s->w, 42);
     draw_period_bar(a, s, 0, 55, s->w, 2);
-    g_two_col = 0;
     draw_list(a, s, 0, 59, s->w, 11, 0);
     draw_input(a, s, 0, s->h - FONT_H - 2, s->w);
 }
@@ -472,10 +480,9 @@ static void render_large_main(app_t *a, surface_t *s)
     /* decode table */
     int ty = 176;
     gfx_hgrad(s, 8, ty - 4, s->w - 16, 1, C_GRID, C_BG);
-    g_two_col = a->mode != MODE_JS8;                     /* JS8's long messages keep one wide column */
-    if (g_two_col) {
+    if (a->mode != MODE_JS8) {                           /* JS8's long messages keep one wide column */
         int cw = (s->w - 16 - 10) / 2;
-        gfx_text(s, 10, ty, "UTC    SNR  DT  FREQ MESSAGE   newest first", C_FAINT, 1);
+        gfx_text(s, 10, ty, "UTC    SNR  DT  FREQ MESSAGE", C_FAINT, 1);
         gfx_text(s, 8 + cw + 10 + 2, ty, "UTC    SNR  DT  FREQ MESSAGE", C_FAINT, 1);
         draw_list_2col(a, s, 8, ty + 11, s->w - 16, 16);
     } else {
@@ -815,7 +822,7 @@ static void render_help(app_t *a, surface_t *s)
 #ifdef QSOZERO_UCONSOLE
         "KEYS (uConsole)  exit: the window's X",
         "ENTER   send / reply to selected",
-        "arrows  up/down/left/right",
+        "arrows  up/down; left/right: other column",
         "TAB     next mode (FT8 FT4 JS8 WSPR)",
         "PgUp/PgDn  band up/down   ESC  setup/back",
         "^Q CQ   ^E JS8 heartbeat   ^X HALT TX",
@@ -1297,10 +1304,7 @@ void ui_key(app_t *a, const keyev_t *k)
         else if (a->sel >= 0) a->sel = -1;
         else { a->screen = 1; }
         break;
-    case K_UP: case K_DOWN:
-        /* two columns, newest at the top: up = newer, down = older (the
-         * single list has the newest at the bottom, so it's the other way) */
-        if (g_two_col) { keyev_t k2 = *k; k2.key = k->key == K_UP ? K_DOWN : K_UP; g_two_col = 0; ui_key(a, &k2); g_two_col = 1; return; }
+    case K_UP: case K_DOWN:                 /* up = older, down = newer (both list layouts) */
         if (k->key == K_DOWN) goto list_down;
         {                                   /* previous listed line (the filter may hide some) */
         int i = a->sel < 0 ? a->nlines : a->sel;
@@ -1315,8 +1319,28 @@ void ui_key(app_t *a, const keyev_t *k)
             a->sel = i < a->nlines ? i : -1;
         }
         break;
-    case K_LEFT: a->rx_off = (int)fmax(200, a->rx_off - step); a->tx_off = a->rx_off; break;
-    case K_RIGHT: a->rx_off = (int)fmin(2900, a->rx_off + step); a->tx_off = a->rx_off; break;
+    case K_LEFT: case K_RIGHT:
+        /* two columns with a decode selected: hop to the same row in the
+         * other column (the nearest decode there). Otherwise: audio offset. */
+        if (g_cells_ok && a->sel >= 0) {
+            int sc = -1, sr = -1;
+            for (int c = 0; c < 2 && sc < 0; ++c)
+                for (int r = 0; r < g_cell_rows; ++r) if (g_cell[c][r] == a->sel) { sc = c; sr = r; break; }
+            if (sc >= 0) {
+                int tc = k->key == K_RIGHT ? 1 : 0;
+                if (tc != sc) {
+                    int best = -1, bd = 99;
+                    for (int r = 0; r < g_cell_rows; ++r)
+                        if (g_cell[tc][r] >= 0 && abs(r - sr) < bd) { bd = abs(r - sr); best = g_cell[tc][r]; }
+                    if (best >= 0) a->sel = best;
+                }
+                break;                              /* already in that column: stay */
+            }
+        }
+        if (k->key == K_LEFT) a->rx_off = (int)fmax(200, a->rx_off - step);
+        else a->rx_off = (int)fmin(2900, a->rx_off + step);
+        a->tx_off = a->rx_off;
+        break;
     case K_PGUP: app_step_band(a, 1); break;
     case K_PGDN: app_step_band(a, -1); break;
     }

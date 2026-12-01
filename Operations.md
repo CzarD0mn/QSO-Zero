@@ -71,6 +71,7 @@ Press **esc** to go back to the main screen. QSO-Zero starts in **WSPR on 20 m**
 * **Header:** mode chip (FT8, FT4, JS8, WSPR), extra chips (JS8 speed, **GN** for GHOSTNET, **A** for JS8 auto-reply, **CQ** for the CQ-only filter), band and dial frequency, battery, clock source (**GPS** or **SYS**) and UTC. **TX** shows while transmitting.
 * **Waterfall:** the 0–3000 Hz audio passband. The cyan marker on top is your RX/TX offset.
 * **Decode list:** SNR, audio frequency and message. **Cyan:** CQ calls. **Yellow bar:** messages to you (FT8 / FT4 / JS8, including `<K1ABC>` and portable forms like `K1ABC/P`). **Yellow tag on your callsign:** your call appears elsewhere in a message, for example `W1AW: @ALLCALL HEARING K1ABC`. **Red, marked TX:** your own transmissions. **White:** everything else.
+* **On HDMI (large layout):** FT8, FT4 and WSPR decodes fill two columns. The newest is at the bottom of the left column, older ones rise to the top, then carry on from the bottom of the right column. With a decode selected, ← / → hop between the columns (same row); with none selected they move the audio offset. JS8 keeps one wide column.
 * **Status / input line:** messages from QSO-Zero, or what you're typing.
 
 ---

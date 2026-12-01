@@ -458,7 +458,7 @@ int main(void)
     }
 #endif
 
-    printf("[7g] large layout: two decode columns for FT8 / FT4 / WSPR, newest first\n");
+    printf("[7g] large layout: two decode columns for FT8 / FT4 / WSPR, newest at the bottom left\n");
     {
         static app_t tc;
         app_init(&tc, "/nonexistent", 0);
@@ -472,20 +472,21 @@ int main(void)
         }
         surface_t *s = surf_new(LARGE_W, LARGE_H);
         ui_render(&tc, s);
-        int top_left = -1, top_right = -1, ylt = -1;
-        for (int y = 150; y < LARGE_H && (top_left < 0 || top_right < 0); ++y) {
-            if (top_left < 0 && ui_line_at(40, y) >= 0) { top_left = ui_line_at(40, y); ylt = y; }
-            if (top_right < 0 && ui_line_at(LARGE_W - 100, y) >= 0) top_right = ui_line_at(LARGE_W - 100, y);
+        int bl = -1, tl = -1, br = -1, tr = -1;           /* bottom / top of each column */
+        for (int y = 150; y < LARGE_H; ++y) {
+            int l = ui_line_at(40, y), r = ui_line_at(LARGE_W - 100, y);
+            if (l >= 0) { if (tl < 0) tl = l; bl = l; }
+            if (r >= 0) { if (tr < 0) tr = r; br = r; }
         }
-        CHECK(top_left == 39, "newest decode at the top of the left column (line %d)", top_left);
-        CHECK(top_right == 39 - 16, "the right column carries on with older ones (line %d at its top)", top_right);
+        CHECK(bl == 39 && tl == 39 - 15, "left column: newest (39) at the bottom, rising to %d at the top", tl);
+        CHECK(br == 39 - 16 && tr == 39 - 31, "right column: carries on from the bottom (%d) up to the top (%d)", br, tr);
         keyev_t dn = {.key = K_DOWN}, up = {.key = K_UP};
         tc.sel = -1;
-        ui_key(&tc, &dn); int d1 = tc.sel;
-        ui_key(&tc, &dn); int d2 = tc.sel;
-        ui_key(&tc, &up); ui_key(&tc, &up); int u2 = tc.sel;
-        CHECK(d1 == 39 && d2 == 38 && u2 == -1, "down = older (39, 38), up = newer, past the newest back to live (%d %d %d)", d1, d2, u2);
-        for (int k = 0; k < 35; ++k) ui_key(&tc, &dn);   /* select something older than fits */
+        ui_key(&tc, &up); int u1 = tc.sel;
+        ui_key(&tc, &up); int u2 = tc.sel;
+        ui_key(&tc, &dn); ui_key(&tc, &dn); int d2 = tc.sel;
+        CHECK(u1 == 39 && u2 == 38 && d2 == -1, "up = older (39, 38), down = newer, past the newest back to live (%d %d %d)", u1, u2, d2);
+        for (int k = 0; k < 35; ++k) ui_key(&tc, &up);   /* select something older than fits */
         ui_render(&tc, s);
         int seen = 0;
         for (int y = 0; y < LARGE_H && !seen; ++y)
@@ -498,7 +499,27 @@ int main(void)
         keyev_t click = {.key = K_CLICK, .x = LARGE_W - 100, .y = yr + 2, .clicks = 1};
         ui_key(&tc, &click);
         CHECK(yr > 0 && tc.sel == 22, "clicking in the right column selects that decode (%d)", tc.sel);
-        (void)ylt;
+        /* left / right hop between the columns, same row */
+        tc.sel = -1;
+        ui_render(&tc, s);
+        keyev_t rt = {.key = K_RIGHT}, lf = {.key = K_LEFT};
+        ui_key(&tc, &up);                                /* newest: bottom of the left column */
+        ui_render(&tc, s);
+        int off0 = tc.rx_off;
+        ui_key(&tc, &rt); int r1 = tc.sel;               /* bottom of the right column */
+        ui_render(&tc, s);
+        ui_key(&tc, &rt); int r2 = tc.sel;               /* already right: stays */
+        ui_key(&tc, &lf); int l1 = tc.sel;
+        CHECK(r1 == 39 - 16 && r2 == r1 && l1 == 39 && tc.rx_off == off0,
+              "right: same row in the right column (%d), right again stays, left comes back (%d); audio offset untouched", r1, l1);
+        for (int k = 0; k < 5; ++k) ui_key(&tc, &up);    /* 5 rows up the left column: line 34 */
+        ui_render(&tc, s);
+        ui_key(&tc, &rt);
+        CHECK(tc.sel == 34 - 16, "from 5 rows up on the left to the same row on the right (%d)", tc.sel);
+        tc.sel = -1;
+        ui_key(&tc, &rt);
+        CHECK(tc.rx_off == off0 + 10, "nothing selected: right still moves the audio offset (%d -> %d)", off0, tc.rx_off);
+        tc.rx_off = off0; tc.tx_off = off0;
         tc.mode = MODE_JS8;                              /* JS8 keeps one wide column */
         tc.sel = -1;
         ui_render(&tc, s);
