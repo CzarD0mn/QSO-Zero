@@ -97,6 +97,8 @@ int dev_serial_list(const char *root, const char *auto_desc, dev_opt_t *o, int m
             link_target(root, p, tgt, sizeof tgt);
             if (!tgt[0]) continue;
             tidy_id(e->d_name, desc, sizeof desc);
+            if (strstr(e->d_name, "ClockworkPI_uConsole"))   /* its keyboard's serial interface */
+                snprintf(desc, sizeof desc, "the uConsole's keyboard - not a radio or GPS");
             set(&o[n++], p, tgt, desc);
         }
         closedir(d);

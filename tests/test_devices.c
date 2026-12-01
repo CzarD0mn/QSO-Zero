@@ -221,6 +221,13 @@ int main(void)
         c4 = 0;
         for (int i = n0; i < n; ++i) if (strstr(u[i].desc, "AIO v2 GPS on a CM4")) c4 = !strcmp(u[i].value, "/dev/ttyS0");
         CHECK(c4, "CM4: /dev/ttyS0 marked as the AIO v2 GPS");
+        /* the uConsole's own keyboard shows up as a USB serial port: say so */
+        snprintf(q, sizeof q, "mkdir -p %s/dev/serial/by-id && cd %s/dev && touch ttyACM2 && ln -s ../../ttyACM2 serial/by-id/usb-ClockworkPI_uConsole_20230713-if01", r6, r6);
+        if (system(q)) return 1;
+        n = dev_serial_list(r6, "none", u, DEV_MAX);
+        int kb = 0;
+        for (int i = 0; i < n; ++i) if (strstr(u[i].value, "ClockworkPI_uConsole") && strstr(u[i].desc, "keyboard - not a radio or GPS")) kb = 1;
+        CHECK(kb, "the uConsole keyboard's serial port is labelled, not offered as a GPS / radio by mistake");
         snprintf(q, sizeof q, "rm -rf %s", r6); if (system(q)) {}
     }
 
