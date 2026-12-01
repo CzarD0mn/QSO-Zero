@@ -404,7 +404,7 @@ int main(void)
         ui_render(&mm, s);
         int yv = -1, yw = -1;                            /* find where VE3XYZ's and W1AW's lines were drawn */
         for (int y = 0; y < LARGE_H; ++y) { int i = ui_line_at(100, y); if (i == 2 && yv < 0) yv = y; if (i == 0 && yw < 0) yw = y; }
-        CHECK(yv > 0 && yw > 0 && yw < yv, "decode lines are clickable (W1AW at y %d, VE3XYZ at y %d)", yw, yv);
+        CHECK(yv > 0 && yw > 0 && yw != yv, "decode lines are clickable (W1AW at y %d, VE3XYZ at y %d)", yw, yv);
         keyev_t c1 = {.key = K_CLICK, .x = 100, .y = yw + 2, .clicks = 1};
         ui_key(&mm, &c1);
         CHECK(mm.sel == 0 && mm.seq.st == SEQ_IDLE, "single click on W1AW: selected, nothing sent");
@@ -457,6 +457,56 @@ int main(void)
         snprintf(q, sizeof q, "rm -rf %s", r); if (system(q)) {}
     }
 #endif
+
+    printf("[7g] large layout: two decode columns for FT8 / FT4 / WSPR, newest first\n");
+    {
+        static app_t tc;
+        app_init(&tc, "/nonexistent", 0);
+        snprintf(tc.cfg.callsign, sizeof tc.cfg.callsign, "K1ABC");
+        tc.mode = MODE_FT8;
+        tc.screen = 0;
+        for (int i = 0; i < 40; ++i) {                   /* line i is older than line i + 1 */
+            rxline_t l = {.mode = MODE_FT8, .snr = -10, .freq = 500 + 50 * i, .utc = 1764300000 + 15 * i, .flags = LINE_CQ};
+            snprintf(l.text, sizeof l.text, "CQ N%dXYZ FN%02d", i, i % 100);
+            app_add_line(&tc, &l);
+        }
+        surface_t *s = surf_new(LARGE_W, LARGE_H);
+        ui_render(&tc, s);
+        int top_left = -1, top_right = -1, ylt = -1;
+        for (int y = 150; y < LARGE_H && (top_left < 0 || top_right < 0); ++y) {
+            if (top_left < 0 && ui_line_at(40, y) >= 0) { top_left = ui_line_at(40, y); ylt = y; }
+            if (top_right < 0 && ui_line_at(LARGE_W - 100, y) >= 0) top_right = ui_line_at(LARGE_W - 100, y);
+        }
+        CHECK(top_left == 39, "newest decode at the top of the left column (line %d)", top_left);
+        CHECK(top_right == 39 - 16, "the right column carries on with older ones (line %d at its top)", top_right);
+        keyev_t dn = {.key = K_DOWN}, up = {.key = K_UP};
+        tc.sel = -1;
+        ui_key(&tc, &dn); int d1 = tc.sel;
+        ui_key(&tc, &dn); int d2 = tc.sel;
+        ui_key(&tc, &up); ui_key(&tc, &up); int u2 = tc.sel;
+        CHECK(d1 == 39 && d2 == 38 && u2 == -1, "down = older (39, 38), up = newer, past the newest back to live (%d %d %d)", d1, d2, u2);
+        for (int k = 0; k < 35; ++k) ui_key(&tc, &dn);   /* select something older than fits */
+        ui_render(&tc, s);
+        int seen = 0;
+        for (int y = 0; y < LARGE_H && !seen; ++y)
+            for (int x = 20; x < LARGE_W && !seen; x += 100) seen = ui_line_at(x, y) == tc.sel;
+        CHECK(tc.sel == 5 && seen, "an old selection (line %d, past what fits) scrolls into view", tc.sel);
+        tc.sel = -1;
+        ui_render(&tc, s);
+        int yr = -1;
+        for (int y = 150; y < LARGE_H && yr < 0; ++y) if (ui_line_at(LARGE_W - 100, y) == 22) yr = y;
+        keyev_t click = {.key = K_CLICK, .x = LARGE_W - 100, .y = yr + 2, .clicks = 1};
+        ui_key(&tc, &click);
+        CHECK(yr > 0 && tc.sel == 22, "clicking in the right column selects that decode (%d)", tc.sel);
+        (void)ylt;
+        tc.mode = MODE_JS8;                              /* JS8 keeps one wide column */
+        tc.sel = -1;
+        ui_render(&tc, s);
+        int js_right = 0;
+        for (int y = 150; y < LARGE_H; ++y) if (ui_line_at(40, y) >= 0 && ui_line_at(LARGE_W - 100, y) == ui_line_at(40, y)) js_right = 1;
+        CHECK(js_right, "JS8: one wide column (each line spans the width)");
+        surf_free(s);
+    }
 
     printf("[8] stereo sound cards: which channel is used\n");
     CHECK(audio_pick_channel(1.0, 1.0) == 0, "both channels equal (QMX: right = inverted left) -> left");

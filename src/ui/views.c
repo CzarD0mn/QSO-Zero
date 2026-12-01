@@ -168,6 +168,66 @@ int ui_line_at(int x, int y)
     return -1;
 }
 
+/* one decode line at x, yy, w wide, nr rows (selection, "to us" bar, our call tagged) */
+static void draw_row(app_t *a, surface_t *s, int i, int x, int yy, int w, int nr, int wide)
+{
+    int prew = wide ? 21 : 9, room = w / FONT_W - prew - 1;
+    const rxline_t *l = &a->lines[i];
+    if (g_nhits < 64) g_hits[g_nhits++] = (typeof(g_hits[0])){i, x, yy - 1, x + w, yy - 1 + FONT_H * nr};
+    int tome = (l->flags & LINE_TOME) && !(l->flags & (LINE_TX | LINE_SYS));
+    if (tome) {                                           /* addressed to us: a solid yellow bar */
+        gfx_fill(s, x, yy - 1, w, FONT_H * nr, i == a->sel ? C_ORANGE : C_SUN);
+        if (i == a->sel) { gfx_vline(s, x, yy - 1, FONT_H * nr, C_CYAN); gfx_vline(s, x + 1, yy - 1, FONT_H * nr, C_CYAN); }
+    } else if (i == a->sel) {
+        gfx_fill(s, x, yy - 1, w, FONT_H * nr, C_PANEL2);
+        gfx_vline(s, x, yy - 1, FONT_H * nr, C_CYAN);
+    }
+    char pre[40];
+    if (wide) {
+        char t[12];
+        fmt_utc(l->utc, t, 0);
+        if (l->flags & LINE_TX) snprintf(pre, sizeof pre, "%s  TX      %4.0f ", t, l->freq);
+        else if (l->flags & LINE_SYS) snprintf(pre, sizeof pre, "%s  **           ", t);
+        else snprintf(pre, sizeof pre, "%s %+3d %+4.1f %4.0f ", t, l->snr, l->dt, l->freq);
+    } else {
+        if (l->flags & LINE_TX) snprintf(pre, sizeof pre, " TX %4.0f ", l->freq);
+        else if (l->flags & LINE_SYS) snprintf(pre, sizeof pre, " **      ");
+        else snprintf(pre, sizeof pre, "%+3d %4.0f ", l->snr, l->freq);
+    }
+    gfx_text(s, x + 2, yy, pre, tome ? C_BG : (l->flags & LINE_TX) ? C_MAGENTA : C_FAINT, 1);
+    draw_wrapped(s, x + 2 + prew * FONT_W, yy, l->text, room, nr, tome ? C_BG : line_color(l),
+                 (l->flags & LINE_MENTION) && !tome ? a->cfg.callsign : NULL);
+}
+
+static void list_empty_msg(app_t *a, surface_t *s, int x, int y)
+{
+    gfx_text(s, x + 4, y + FONT_H, a->mode == MODE_WSPR ? (a->cfg.wspr_rx ? "WSPR: spots every 2 min   ^W beacon" : "WSPR RX off   ^W beacon")
+                                   : a->nlines ? "no CQ calls yet   (/cqonly to show all)" : "listening...", C_FAINT, 1);
+}
+
+/* Large layout, FT8 / FT4 / WSPR: two columns. The newest decode is at the
+ * top of the left column; the list reads down and carries on at the top of
+ * the right column with older ones. If the selected line is older than what
+ * fits, the view moves to keep it on screen. */
+static int g_two_col;                                    /* the last frame used two columns: up/down swap */
+
+static void draw_list_2col(app_t *a, surface_t *s, int x, int y, int w, int rows)
+{
+    g_nhits = 0;
+    int gap = 10, cw = (w - gap) / 2;
+    int vis[MAX_LINES], nv = 0, selp = -1;
+    for (int i = a->nlines - 1; i >= 0; --i)                /* newest first */
+        if (line_shown(a, &a->lines[i])) { if (i == a->sel) selp = nv; vis[nv++] = i; }
+    if (a->sel >= 0 && selp < 0) a->sel = -1;
+    if (nv == 0) { list_empty_msg(a, s, x, y); return; }
+    int cap = 2 * rows, start = selp >= cap ? selp - cap + 1 : 0;
+    gfx_vline(s, x + cw + gap / 2, y - 1, rows * FONT_H, C_GRID);   /* the column divider */
+    for (int k = 0; k < cap && start + k < nv; ++k) {
+        int col = k / rows, row = k % rows;
+        draw_row(a, s, vis[start + k], x + col * (cw + gap), y + row * FONT_H, cw, 1, 1);
+    }
+}
+
 static void draw_list(app_t *a, surface_t *s, int x, int y, int w, int rows, int wide)
 {
     g_nhits = 0;
@@ -193,41 +253,13 @@ static void draw_list(app_t *a, surface_t *s, int x, int y, int w, int rows, int
     }
     ++first;
     int yy = y + (rows - used) * FONT_H;    /* newest line sits on the bottom row */
-    if (nv == 0) {
-        gfx_text(s, x + 4, y + FONT_H, a->mode == MODE_WSPR ? (a->cfg.wspr_rx ? "WSPR: spots every 2 min   ^W beacon" : "WSPR RX off   ^W beacon")
-                                       : a->nlines ? "no CQ calls yet   (/cqonly to show all)" : "listening...", C_FAINT, 1);
-        return;
-    }
+    if (nv == 0) { list_empty_msg(a, s, x, y); return; }
     for (int p = first; p <= last; ++p) {
         int i = vis[p];
-        const rxline_t *l = &a->lines[i];
-        int nr = wrap_rows(l->text, room, 4);
+        int nr = wrap_rows(a->lines[i].text, room, 4);
         if (yy + nr * FONT_H > y + rows * FONT_H) nr = (y + rows * FONT_H - yy) / FONT_H;
         if (nr <= 0) break;
-        if (g_nhits < 64) g_hits[g_nhits++] = (typeof(g_hits[0])){i, x, yy - 1, x + w, yy - 1 + FONT_H * nr};
-        int tome = (l->flags & LINE_TOME) && !(l->flags & (LINE_TX | LINE_SYS));
-        if (tome) {                                       /* addressed to us: a solid yellow bar */
-            gfx_fill(s, x, yy - 1, w, FONT_H * nr, i == a->sel ? C_ORANGE : C_SUN);
-            if (i == a->sel) { gfx_vline(s, x, yy - 1, FONT_H * nr, C_CYAN); gfx_vline(s, x + 1, yy - 1, FONT_H * nr, C_CYAN); }
-        } else if (i == a->sel) {
-            gfx_fill(s, x, yy - 1, w, FONT_H * nr, C_PANEL2);
-            gfx_vline(s, x, yy - 1, FONT_H * nr, C_CYAN);
-        }
-        char pre[40];
-        if (wide) {
-            char t[12];
-            fmt_utc(l->utc, t, 0);
-            if (l->flags & LINE_TX) snprintf(pre, sizeof pre, "%s  TX      %4.0f ", t, l->freq);
-            else if (l->flags & LINE_SYS) snprintf(pre, sizeof pre, "%s  **           ", t);
-            else snprintf(pre, sizeof pre, "%s %+3d %+4.1f %4.0f ", t, l->snr, l->dt, l->freq);
-        } else {
-            if (l->flags & LINE_TX) snprintf(pre, sizeof pre, " TX %4.0f ", l->freq);
-            else if (l->flags & LINE_SYS) snprintf(pre, sizeof pre, " **      ");
-            else snprintf(pre, sizeof pre, "%+3d %4.0f ", l->snr, l->freq);
-        }
-        gfx_text(s, x + 2, yy, pre, tome ? C_BG : (l->flags & LINE_TX) ? C_MAGENTA : C_FAINT, 1);
-        draw_wrapped(s, x + 2 + prew * FONT_W, yy, l->text, room, nr, tome ? C_BG : line_color(l),
-                     (l->flags & LINE_MENTION) && !tome ? a->cfg.callsign : NULL);
+        draw_row(a, s, i, x, yy, w, nr, wide);
         yy += nr * FONT_H;
     }
 }
@@ -295,6 +327,7 @@ static void render_compact_main(app_t *a, surface_t *s)
 
     draw_waterfall(a, s, 0, 12, s->w, 42);
     draw_period_bar(a, s, 0, 55, s->w, 2);
+    g_two_col = 0;
     draw_list(a, s, 0, 59, s->w, 11, 0);
     draw_input(a, s, 0, s->h - FONT_H - 2, s->w);
 }
@@ -439,8 +472,16 @@ static void render_large_main(app_t *a, surface_t *s)
     /* decode table */
     int ty = 176;
     gfx_hgrad(s, 8, ty - 4, s->w - 16, 1, C_GRID, C_BG);
-    gfx_text(s, 10, ty, "UTC    SNR  DT  FREQ MESSAGE", C_FAINT, 1);
-    draw_list(a, s, 8, ty + 11, s->w - 16, 16, 1);
+    g_two_col = a->mode != MODE_JS8;                     /* JS8's long messages keep one wide column */
+    if (g_two_col) {
+        int cw = (s->w - 16 - 10) / 2;
+        gfx_text(s, 10, ty, "UTC    SNR  DT  FREQ MESSAGE   newest first", C_FAINT, 1);
+        gfx_text(s, 8 + cw + 10 + 2, ty, "UTC    SNR  DT  FREQ MESSAGE", C_FAINT, 1);
+        draw_list_2col(a, s, 8, ty + 11, s->w - 16, 16);
+    } else {
+        gfx_text(s, 10, ty, "UTC    SNR  DT  FREQ MESSAGE", C_FAINT, 1);
+        draw_list(a, s, 8, ty + 11, s->w - 16, 16, 1);
+    }
     draw_input(a, s, 0, s->h - FONT_H - 3, s->w);
 }
 
@@ -1256,13 +1297,18 @@ void ui_key(app_t *a, const keyev_t *k)
         else if (a->sel >= 0) a->sel = -1;
         else { a->screen = 1; }
         break;
-    case K_UP: {                            /* previous listed line (the filter may hide some) */
+    case K_UP: case K_DOWN:
+        /* two columns, newest at the top: up = newer, down = older (the
+         * single list has the newest at the bottom, so it's the other way) */
+        if (g_two_col) { keyev_t k2 = *k; k2.key = k->key == K_UP ? K_DOWN : K_UP; g_two_col = 0; ui_key(a, &k2); g_two_col = 1; return; }
+        if (k->key == K_DOWN) goto list_down;
+        {                                   /* previous listed line (the filter may hide some) */
         int i = a->sel < 0 ? a->nlines : a->sel;
         while (--i >= 0 && !line_shown(a, &a->lines[i])) {}
         if (i >= 0) a->sel = i;
         break;
-    }
-    case K_DOWN:                            /* next listed line; past the newest = back to live */
+        }
+    list_down:                              /* next listed line; past the newest = back to live */
         if (a->sel >= 0) {
             int i = a->sel;
             while (++i < a->nlines && !line_shown(a, &a->lines[i])) {}
