@@ -45,6 +45,16 @@
   owner has tested it and says to push.**
 - Pushing a new `version` in `app-builder.json` makes CI publish a GitHub
   Release automatically.
+- **Warn the owner before any test that transmits audio through the radio**
+  (tune, CQ, beacon, QSO): the antenna may be non-resonant and a dummy load
+  has to be connected first. Wait for the go-ahead.
+- Screenshots, docs and tests use the example callsign **K1ABC**, never the
+  owner's real callsign.
+- Building: on an arm64 machine (uConsole, Pi) `make && make test`,
+  `make deb` / `make PLATFORM=uconsole && make deb-uconsole`. Test packages
+  are versioned `0.x.y~testN`.
+- Publishing to the Cardputer store, from the repo folder:
+  `../CardputerZero-AppBuilder/czdev publish --deb qso-zero_<version>_arm64.deb`.
 - **Never put a chat or session link in commits, PRs, release notes or files**
   (no `Claude-Session:` / `claude.ai/code/session_…` lines). The owner wants
   the conversation kept private. A plain `Co-Authored-By:` line is fine.
