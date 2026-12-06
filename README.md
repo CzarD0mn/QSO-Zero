@@ -261,6 +261,8 @@ These radios have been tested successfully with QSO-Zero:
 | QRP Labs QMX | CAT control, USB audio receive and transmit (into a dummy load), FT8 decoding in USB mode | tested (0.2.11) |
 | Yaesu FT-891 (Digirig DR-891) | CAT control and PTT over CAT at 9600 baud | tested (0.2.11) |
 
+On the uConsole, version 0.2.11 was tested with all three radios: FT8 and FT4, JS8 (including the GHOSTNET frequencies) and WSPR, each decoding and transmitting. Spots went to PSKReporter as designed, and stations heard on GHOSTNET were never reported.
+
 Uploading the log has been tested with QRZ Logbook and with a self-hosted Wavelog server on a local network.
 
 The **Xiegu G90** hasn't been tested on either device yet; future releases will be tested with it. The other radios in the [supported list](#supported-radios), the Xiegu X6100 and Icom IC-705, are set up from their documentation but haven't been tried yet. Reports are welcome: send the output of `qso-zero-setup --log all` with any problem.
