@@ -1,0 +1,27 @@
+QSO-Zero uConsole 0.2.11~git20261206.74ad752 tests on arm64 (aarch64-linux-gnu, QEMU)
+### test_sdlwin
+  ok    ESC: back, straight away
+  ok    ESC auto-repeat ignored (holding it never exits)
+  ok    ESC release: nothing more
+  ok    F11 is for the window, not a key for the app
+  ok    left double-click at 120,233
+  ok    right button ignored
+  ok    wheel up: up the list
+  ok    wheel down: down the list
+  ok    window closed: quit
+[2] the window (SDL offscreen driver)
+  skip  SDL2 or its offscreen driver not available here
+all passed
+### test_gps
+[2] shared through gpsd (Meshtastic, Pat ... keep the GPS too)
+  ok    connected to gpsd (gpsd:127.0.0.1:46669)
+  ok    asked gpsd for raw NMEA (?WATCH nmea:true)
+  ok    fix and grid FN31pr through gpsd (its JSON lines ignored)
+  ok    gpsd's sentences keep the clock on GPS time (last sample 0.3 s ago, offset +3599.91 s)
+  ok    gpsd restarted: reconnected and asked again (2 connections)
+  ok    no gpsd listening: reported, not hung on ("gpsd not answering on 127.0.0.1:1 (is gpsd running?)")
+[3] gpsd reading two GPS units: list them, follow just one
+  ok    gpsd's GPS units listed: 2 (/dev/ttyAMA0, /dev/ttyACM3 u-blox)
+  ok    following only /dev/ttyACM3 through gpsd
+  ok    asked gpsd for that GPS only: ?WATCH={"enable":true,"nmea":true,"device":"/dev/ttyACM3"};
+all passed
