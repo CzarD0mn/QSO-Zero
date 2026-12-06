@@ -149,16 +149,8 @@ jobs:
           git add -A
           git commit -q -m "packages for ${GITHUB_SHA}"
           git push -q -f "https://x-access-token:${{ secrets.GITHUB_TOKEN }}@github.com/${GITHUB_REPOSITORY}.git" packages
-      - name: GitHub Release, Cardputer Zero (new version)
-        if: needs.version.outputs.release == 'true'
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          V: ${{ needs.version.outputs.version }}
-        run: |
-          gh release create "v$V" debs/qso-zero_*.deb debs/test-results-arm64.txt debs/test-results-armhf.txt \
-            --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" \
-            --title "QSO-Zero v$V for the Cardputer Zero" --latest \
-            --notes "Install on the Cardputer Zero: use the arm64 package (armhf is for 32-bit Raspberry Pi OS; \`dpkg --print-architecture\` tells you which). \`sudo apt install ./qso-zero_${V}_arm64.deb && sudo systemctl restart APPLaunch.service\`, then run \`qso-zero-setup\` once and open QSO-Zero from the launcher. Hold ESC to exit. For the ClockworkPi uConsole, use the release uconsole-v${V} instead."
+      # uConsole first, Cardputer last: GitHub marks the newest release "Latest"
+      # even with --latest=false, and Latest must stay the Cardputer release
       - name: GitHub Release, uConsole (new version)
         if: needs.version.outputs.release_uconsole == 'true'
         env:
@@ -169,3 +161,13 @@ jobs:
             --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" \
             --title "QSO-Zero v$V for the ClockworkPi uConsole" --latest=false \
             --notes "Install on the ClockworkPi uConsole (arm64): \`sudo apt update && sudo apt install ./qso-zero-uconsole_${V}_arm64.deb\`, then run \`qso-zero-setup\` once and open QSO-Zero from the desktop menu (Ham Radio). Close the window to exit; F11 = full screen. For the Cardputer Zero, use the release v${V} instead."
+      - name: GitHub Release, Cardputer Zero (new version)
+        if: needs.version.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          V: ${{ needs.version.outputs.version }}
+        run: |
+          gh release create "v$V" debs/qso-zero_*.deb debs/test-results-arm64.txt debs/test-results-armhf.txt \
+            --repo "${GITHUB_REPOSITORY}" --target "${GITHUB_SHA}" \
+            --title "QSO-Zero v$V for the Cardputer Zero" --latest \
+            --notes "Install on the Cardputer Zero: use the arm64 package (armhf is for 32-bit Raspberry Pi OS; \`dpkg --print-architecture\` tells you which). \`sudo apt install ./qso-zero_${V}_arm64.deb && sudo systemctl restart APPLaunch.service\`, then run \`qso-zero-setup\` once and open QSO-Zero from the launcher. Hold ESC to exit. For the ClockworkPi uConsole, use the release uconsole-v${V} instead."
