@@ -1,8 +1,10 @@
 # QSO-Zero
 
-A pocket FT8 / FT4 / JS8 / WSPR station for the **M5Stack Cardputer Zero**, built for QRP operators in the field. It's plain C with no desktop: it draws straight to the Cardputer's screen, controls the radio through Hamlib, and decodes and transmits on its own. No PC needed.
+A pocket FT8 / FT4 / JS8 / WSPR station for the **M5Stack Cardputer Zero** and the **ClockworkPi uConsole**, built for QRP operators in the field. It's plain C with no desktop: it draws straight to the Cardputer's screen, controls the radio through Hamlib, and decodes and transmits on its own. No PC needed.
 
-> **Alpha software.** QSO-Zero is in active development and has been on the air with a Xiegu X6200. Expect rough edges, and send the activity log (`qso-zero-setup --log all`) with any problem report.
+> **Now on the ClockworkPi uConsole.** From version 0.2.11 the uConsole has its own package, `qso-zero-uconsole`, in its own release (**uconsole-vX.Y.Z** on the [Releases page](../../releases)). It has been tested on the uConsole with the QRP Labs QMX, Xiegu X6200 and Yaesu FT-891. See [ClockworkPi uConsole](#clockworkpi-uconsole).
+
+> **Alpha software.** QSO-Zero is in active development and has been on the air with the Xiegu X6200, QRP Labs QMX and Yaesu FT-891. Expect rough edges, and send the activity log (`qso-zero-setup --log all`) with any problem report.
 
 <p>
   <img src="docs/screenshots/ft8.png" width="400" alt="FT8 on 40 m: decodes, a QSO in progress and the waterfall">
@@ -251,16 +253,17 @@ Then add the radio's `/dev/serial/by-id` names and `/proc/asound` listing to `te
 
 ## Radios tested on the air
 
-These radios have been tested successfully with QSO-Zero on a Cardputer Zero:
+These radios have been tested successfully with QSO-Zero:
 
-| Radio | Tested |
-|---|---|
-| Xiegu X6200 | CAT control, USB audio receive and transmit, FT8 and WSPR decoding, auto-sequenced FT8 contacts |
-| QRP Labs QMX | CAT control, USB audio receive and transmit (into a dummy load), FT8 decoding in USB mode |
+| Radio | Cardputer Zero | ClockworkPi uConsole |
+|---|---|---|
+| Xiegu X6200 | CAT control, USB audio receive and transmit, FT8 and WSPR decoding, auto-sequenced FT8 contacts | tested (0.2.11) |
+| QRP Labs QMX | CAT control, USB audio receive and transmit (into a dummy load), FT8 decoding in USB mode | tested (0.2.11) |
+| Yaesu FT-891 (Digirig DR-891) | CAT control and PTT over CAT at 9600 baud | tested (0.2.11) |
 
 Uploading the log has been tested with QRZ Logbook and with a self-hosted Wavelog server on a local network.
 
-The other radios in the [supported list](#supported-radios), including the Icom IC-705, are set up from their documentation but haven't been tried yet. Reports are welcome: send the output of `qso-zero-setup --log all` with any problem.
+The **Xiegu G90** hasn't been tested on either device yet; future releases will be tested with it. The other radios in the [supported list](#supported-radios), the Xiegu X6100 and Icom IC-705, are set up from their documentation but haven't been tried yet. Reports are welcome: send the output of `qso-zero-setup --log all` with any problem.
 
 ## Known limits
 
