@@ -44,7 +44,7 @@ ifeq ($(PLATFORM),uconsole)
   CFLAGS  += -DQSOZERO_UCONSOLE
 endif
 
-VERSION ?= 0.2.10
+VERSION ?= 0.2.11
 CFLAGS  += -DQSOZERO_VERSION=\"$(VERSION)\"
 # 32-bit ARM: 64-bit inode numbers/offsets, or readdir() fails with EOVERFLOW
 CFLAGS  += -D_FILE_OFFSET_BITS=64
