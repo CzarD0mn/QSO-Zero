@@ -1,6 +1,7 @@
 # QSO-Zero build
 #   make                 native build (on the Cardputer Zero itself)
-#   make CROSS=aarch64-linux-gnu-   cross build from a PC
+#   make CROSS=aarch64-linux-gnu- BUILD=build-arm64   cross build from a PC
+#                        (keep cross and native objects in separate BUILD dirs)
 #   make test            run DSP loopback tests on the build host
 
 CROSS   ?=
@@ -113,12 +114,20 @@ install-service: install
 	systemctl daemon-reload
 	@echo "enable with: sudo systemctl enable --now qso-zero@$$USER"
 
+# Debian architecture of the package: the build machine's own, or when
+# cross-compiling the one CROSS targets (override with DEB_ARCH=...)
+ifneq (,$(CROSS))
+  DEB_ARCH ?= $(if $(findstring aarch64,$(ARCH)),arm64,$(if $(findstring arm-linux-gnueabihf,$(ARCH)),armhf,$(if $(findstring x86_64,$(ARCH)),amd64,$(error cannot tell the Debian architecture of $(ARCH): set DEB_ARCH))))
+endif
+PKG_ENV = VERSION=$(VERSION) BUILD=$(BUILD) CROSS=$(CROSS) DEB_ARCH=$(DEB_ARCH)
+
 deb: $(BUILD)/qso-zero
-	VERSION=$(VERSION) packaging/build-deb.sh
+	$(PKG_ENV) packaging/build-deb.sh
 
 # ClockworkPi uConsole package: make deb-uconsole (builds with PLATFORM=uconsole)
 deb-uconsole:
-	$(MAKE) PLATFORM=uconsole build-uconsole/qso-zero
-	VERSION=$(VERSION) BUILD=build-uconsole packaging/uconsole/build-deb.sh
+	$(MAKE) PLATFORM=uconsole deb-uconsole-pkg
+deb-uconsole-pkg: $(BUILD)/qso-zero
+	$(PKG_ENV) packaging/uconsole/build-deb.sh
 
-.PHONY: install install-service deb deb-uconsole
+.PHONY: install install-service deb deb-uconsole deb-uconsole-pkg

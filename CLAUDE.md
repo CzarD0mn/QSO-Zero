@@ -43,8 +43,10 @@
 - Changes are built and tested locally first. Make an arm64 test package
   (`0.x.y~testN`) for the device, and **do not push to GitHub until the
   owner has tested it and says to push.**
-- Pushing a new `version` in `app-builder.json` makes CI publish a GitHub
-  Release automatically.
+- Pushing a new `version` in `app-builder.json` makes CI publish two GitHub
+  Releases automatically, one per device at the same version: `vX.Y.Z`
+  (Cardputer Zero) and `uconsole-vX.Y.Z` (uConsole). Every test build makes
+  both packages too.
 - **Warn the owner before any test that transmits audio through the radio**
   (tune, CQ, beacon, QSO): the antenna may be non-resonant and a dummy load
   has to be connected first. Wait for the go-ahead.
@@ -53,6 +55,10 @@
 - Building: on an arm64 machine (uConsole, Pi) `make && make test`,
   `make deb` / `make PLATFORM=uconsole && make deb-uconsole`. Test packages
   are versioned `0.x.y~testN`.
+- On an x86 PC, cross-compile instead (README "Build a package"):
+  `make deb CROSS=aarch64-linux-gnu- BUILD=build-arm64`, `make deb-uconsole
+  CROSS=aarch64-linux-gnu- BUILD=build-uconsole-arm64`. Native and cross builds
+  need separate BUILD folders.
 - Publishing to the Cardputer store, from the repo folder:
   `../CardputerZero-AppBuilder/czdev publish --deb qso-zero_<version>_arm64.deb`.
 - **Never put a chat or session link in commits, PRs, release notes or files**

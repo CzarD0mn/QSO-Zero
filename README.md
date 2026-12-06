@@ -58,7 +58,7 @@ Even with the defaults, you may need to set the correct paths yourself, for exam
 
 ## Install from a package
 
-Each release on the **[Releases page](../../releases/latest)** has two packages. The Cardputer Zero uses **arm64**; armhf is for 32-bit Raspberry Pi OS. On the device, `dpkg --print-architecture` tells you which you need.
+Each version has two releases on the **[Releases page](../../releases)**: **vX.Y.Z** for the Cardputer Zero and **uconsole-vX.Y.Z** for the ClockworkPi uConsole ([see below](#clockworkpi-uconsole)). The Cardputer Zero release has two packages: the Cardputer Zero uses **arm64**; armhf is for 32-bit Raspberry Pi OS. On the device, `dpkg --print-architecture` tells you which you need.
 
 ### Requirements
 
@@ -153,7 +153,7 @@ QSO-Zero also runs on the **ClockworkPi uConsole** (arm64, Debian Trixie), from 
 * Needs `libsdl2-2.0-0` (installed with the package). Only the `dialout` and `audio` groups are needed; `qso-zero-setup` adds them.
 * The two packages install the same commands, so only one can be on a machine (`qso-zero-uconsole` replaces `qso-zero`).
 
-Install and set up:
+Install and set up, with the package from the **uconsole-vX.Y.Z** release on the [Releases page](../../releases):
 
 ```sh
 sudo apt update
@@ -161,7 +161,7 @@ sudo apt install ./qso-zero-uconsole_<version>_arm64.deb
 qso-zero-setup            # callsign and radio
 ```
 
-Build it: `make deb-uconsole` on the uConsole (or `make PLATFORM=uconsole` for just the program, in `build-uconsole/`).
+Build it: `make deb-uconsole` on the uConsole (or `make PLATFORM=uconsole` for just the program, in `build-uconsole/`), or cross-compile it on a PC (see [Build a package](#build-a-package)).
 
 ## Build from source
 
@@ -190,6 +190,18 @@ make deb VERSION=0.2.10~test1     # a test build with its own version number
 
 Install it with `sudo apt install ./build/qso-zero_<version>_<arch>.deb`.
 
+**On a Linux PC, cross-compiling (fastest):** install an ARM compiler and build the package on the PC in about a minute. On Debian or Ubuntu:
+
+```sh
+sudo apt install build-essential gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu libc6-dev-arm64-cross
+make -j"$(nproc)" deb CROSS=aarch64-linux-gnu- BUILD=build-arm64                     # Cardputer Zero
+make -j"$(nproc)" deb-uconsole CROSS=aarch64-linux-gnu- BUILD=build-uconsole-arm64   # uConsole
+```
+
+The packages land in `build-arm64/` and `build-uconsole-arm64/`. Keep these separate `BUILD` folders: they stop the PC's own build and the ARM build mixing their object files. `make test` still runs the tests on the PC itself. For armhf, install `gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf libc6-dev-armhf-cross` and use `CROSS=arm-linux-gnueabihf-`.
+
+The package can ask for a C library as new as the one the PC's compiler uses, so build on a distribution no newer than the device's: Debian 12 or Ubuntu 22.04 for Raspberry Pi OS Bookworm. A newer PC (Ubuntu 24.04, for example) builds packages a Bookworm device won't install; use Docker then.
+
 **On a Linux PC with Docker:** QEMU emulates the Cardputer's processor, the same way the GitHub build does. Run this from the source folder:
 
 ```sh
@@ -202,7 +214,7 @@ docker run --rm --platform linux/arm64 -v "$PWD":/src -w /src debian:bookworm sh
 
 The package lands in `build/`. Use `--platform linux/arm/v7` for armhf. Emulation is slow: allow 10–15 minutes.
 
-**On GitHub:** every push to `main` builds and tests both packages. When the `version` in [`app-builder.json`](app-builder.json) changes, the build also creates a GitHub Release `vX.Y.Z` with the packages attached.
+**On GitHub:** every push to `main` builds and tests all three packages (Cardputer Zero arm64 and armhf, uConsole arm64). When the `version` in [`app-builder.json`](app-builder.json) changes, the build also creates two GitHub Releases with the same version: `vX.Y.Z` with the Cardputer Zero packages, and `uconsole-vX.Y.Z` with the uConsole package.
 
 ## Files
 
