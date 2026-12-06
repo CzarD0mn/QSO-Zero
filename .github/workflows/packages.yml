@@ -123,6 +123,8 @@ jobs:
           merge-multiple: true
       - name: Publish to the packages branch
         run: |
+          # artifacts keep their build/ and build-uconsole/ folders: gather the files
+          find debs -mindepth 2 -type f \( -name '*.deb' -o -name 'test-results-*.txt' \) -exec mv -t debs {} +
           mkdir pkg && cp debs/*.deb debs/test-results-*.txt pkg/ && cd pkg
           {
             echo "# QSO-Zero packages"
