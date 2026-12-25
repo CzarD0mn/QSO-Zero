@@ -94,22 +94,64 @@ static void kill_child(void)
 /* Send one command, read the reply up to "RPRT n" or a value line. */
 static char g_last[1024];       /* the whole text of the last rigctld reply (under g_lock) */
 
+/* Which reply belongs to which command. A command that timed out can still
+ * be answered later; that late reply must not be taken as the answer to the
+ * next command (it put every reply one behind: a frequency read as the mode,
+ * a band "refused" with an old read-back). rigctld's extended replies start
+ * with the command's long name, so a reply naming a different command is a
+ * leftover and is dropped. Names not in this table are taken as they come. */
+static const char *reply_name(char c)
+{
+    switch (c) {
+    case 'f': return "get_freq"; case 'F': return "set_freq";
+    case 'm': return "get_mode"; case 'M': return "set_mode";
+    case 'l': return "get_level"; case 'L': return "set_level";
+    case 't': return "get_ptt";  case 'T': return "set_ptt";
+    default:  return NULL;
+    }
+}
+
+static int stale_reply(const char *cmd, const char *acc)
+{
+    const char *want = reply_name(cmd[0]);
+    size_t n = strcspn(acc, ": \r\n");
+    if (!want) return 0;
+    for (const char *k = "fFmMlLtT"; *k; ++k) {
+        const char *nm = reply_name(*k);
+        if (strlen(nm) == n && !strncmp(acc, nm, n)) return strcmp(nm, want) != 0;
+    }
+    return 0;
+}
+
 static int rig_cmd(const char *cmd, char *reply, size_t rsz)
 {
     if (g_sock < 0) { snprintf(g_err, sizeof g_err, "rig not connected"); return -1; }
+    char junk[512];                                      /* late replies already waiting: drop them */
+    for (ssize_t r; (r = recv(g_sock, junk, sizeof junk, MSG_DONTWAIT)) > 0; )
+        qlog("rig", "dropped a late reply (%zd bytes) before '%s'", r, cmd);
     char buf[128];
     int n = snprintf(buf, sizeof buf, "+%s\n", cmd);   /* extended response protocol */
     if (send(g_sock, buf, n, MSG_NOSIGNAL) != n) { snprintf(g_err, sizeof g_err, "rigctld write failed"); return -1; }
     size_t got = 0;
     char acc[1024];
     for (;;) {
-        struct pollfd p = {.fd = g_sock, .events = POLLIN};
-        if (poll(&p, 1, 1500) <= 0) { snprintf(g_err, sizeof g_err, "rigctld timeout on '%s'", cmd); return -1; }
-        ssize_t r = recv(g_sock, acc + got, sizeof acc - 1 - got, 0);
-        if (r <= 0) { snprintf(g_err, sizeof g_err, "rigctld closed"); return -1; }
-        got += r;
-        acc[got] = 0;
+        char *done = got ? strstr(acc, "RPRT ") : NULL;
+        if (!(done && strchr(done, '\n'))) {             /* no whole reply yet: read more */
+            struct pollfd p = {.fd = g_sock, .events = POLLIN};
+            if (poll(&p, 1, 1500) <= 0) { snprintf(g_err, sizeof g_err, "rigctld timeout on '%s'", cmd); return -1; }
+            ssize_t r = recv(g_sock, acc + got, sizeof acc - 1 - got, 0);
+            if (r <= 0) { snprintf(g_err, sizeof g_err, "rigctld closed"); return -1; }
+            got += r;
+            acc[got] = 0;
+        }
         char *rp = strstr(acc, "RPRT ");
+        if (rp && strchr(rp, '\n') && stale_reply(cmd, acc)) {   /* a late answer to an earlier command */
+            char *end = strchr(rp, '\n') + 1;
+            qlog("rig", "dropped a late reply to another command before '%s'", cmd);
+            got -= (size_t)(end - acc);
+            memmove(acc, end, got + 1);
+            continue;
+        }
         if (rp && strchr(rp, '\n')) {
             int code = atoi(rp + 5);
             snprintf(g_last, sizeof g_last, "%s", acc);

@@ -46,6 +46,13 @@ void config_defaults(config_t *c)
     c->pskreporter = 1;
     strcpy(c->pskreporter_host, "report.pskreporter.info");
     c->pskreporter_port = 4739;
+    c->bcn_scan = 1;
+    c->bcn_dwell = 3;
+    c->bcn_cw = 1;
+    c->bcn_pitch = 700;
+    c->bcn_min_snr = 3;
+    c->bcn_lines = 1;
+    c->bcn_log = 1;
 }
 
 const char *config_default_path(void)
@@ -98,8 +105,13 @@ int config_load(config_t *c, const char *path)
         INT("wspr_rx", wspr_rx); INT("wsprnet_upload", wsprnet_upload); STR("wsprnet_host", wsprnet_host);
         INT("pskreporter", pskreporter); STR("pskreporter_host", pskreporter_host); INT("pskreporter_port", pskreporter_port);
         STR("pskreporter_antenna", pskreporter_antenna);
+        INT("bcn_scan", bcn_scan); INT("bcn_dwell", bcn_dwell); INT("bcn_pitch", bcn_pitch); INT("bcn_cw", bcn_cw);
+        INT("bcn_min_snr", bcn_min_snr); INT("bcn_lines", bcn_lines); INT("bcn_log", bcn_log);
     }
     fclose(f);
+    if (c->bcn_dwell < 3 || c->bcn_dwell > 60) c->bcn_dwell = 3;
+    if (c->bcn_pitch < 300 || c->bcn_pitch > 1500) c->bcn_pitch = 700;
+    if (c->bcn_min_snr < 0 || c->bcn_min_snr > 20) c->bcn_min_snr = 3;
     for (char *p = c->callsign; *p; ++p) *p = (char)toupper((unsigned char)*p);
     {   /* settings saved before the inbox moved into ~/qso-zero/js8/ carry the
          * previous default: use the current default instead */
@@ -161,6 +173,10 @@ int config_save(const config_t *c, const char *path)
             c->audio_in_level, c->audio_out_level);
     fprintf(f, "\n# auto_qsy: tune the radio to each mode's standard frequency automatically\nauto_qsy = %d\nbands = %s\n",
             c->auto_qsy, c->bands);
+    fprintf(f, "\n# BCN (NCDXF / IARU beacons): scan 20-10 m or hold one band, minutes per band, radio in CW mode (1)\n"
+               "# or USB-D (0), CW pitch Hz, dash threshold dB, map lines, log to ~/qso-zero/beacons.csv\n"
+               "bcn_scan = %d\nbcn_dwell = %d\nbcn_cw = %d\nbcn_pitch = %d\nbcn_min_snr = %d\nbcn_lines = %d\nbcn_log = %d\n",
+            c->bcn_scan, c->bcn_dwell, c->bcn_cw, c->bcn_pitch, c->bcn_min_snr, c->bcn_lines, c->bcn_log);
     fclose(f);
     return 0;
 }

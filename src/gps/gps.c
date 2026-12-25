@@ -6,6 +6,7 @@
 #include <netdb.h>
 #include <sys/socket.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <math.h>
 #include <poll.h>
 #include <pthread.h>
@@ -27,7 +28,58 @@ static char            g_gpsd[96];     /* "host:port" when reading through gpsd,
 static char            g_gpsd_dev[96]; /* gpsd: only this GPS's sentences ("" = all) */
 static char            g_err[128];     /* why the last gps_start failed */
 
+static double          g_rx_at, g_ok_at; /* when the last byte / the last good sentence came (or the reader started) */
+static int             g_cap;          /* reading the cap's GPS: its power is ours to switch on */
+double                 gps_quiet_s = 15;
+
+#define CAP_PORT  "/dev/serial0"
+#define CAP_POWER "/sys/class/leds/ext_5v_out/brightness"
+
 const char *gps_error(void) { return g_err; }
+
+gps_data_t gps_data(void)
+{
+    pthread_mutex_lock(&g_lock);
+    double now = clk_mono(), rx = now - g_rx_at, ok = now - g_ok_at;
+    pthread_mutex_unlock(&g_lock);
+    return !g_run ? GPS_DATA_OK : rx > gps_quiet_s ? GPS_DATA_NONE : ok > gps_quiet_s ? GPS_DATA_BAD : GPS_DATA_OK;
+}
+
+int gps_power_on(const char *sw)
+{
+    char b[16] = "";
+    int fd = open(sw, O_RDONLY);
+    if (fd < 0) return errno == EACCES ? -2 : -1;
+    ssize_t r = read(fd, b, sizeof b - 1);
+    close(fd);
+    if (r > 0 && atoi(b) > 0) return 0;
+    fd = open(sw, O_WRONLY);
+    if (fd < 0) return -2;
+    r = write(fd, "1", 1);
+    close(fd);
+    return r == 1 ? 1 : -2;
+}
+
+/* is this the cap's port, by any of its names (/dev/serial0, /dev/ttyS0, gpsd:/dev/ttyS0)? */
+static int is_cap_port(const char *dev)
+{
+#ifdef QSOZERO_UCONSOLE
+    (void)dev;
+    return 0;
+#else
+    char a[PATH_MAX], b[PATH_MAX];
+    if (!strncmp(dev, "gpsd:/", 6)) dev += 5;
+    return realpath(dev, a) && realpath(CAP_PORT, b) && !strcmp(a, b);
+#endif
+}
+
+static void cap_power(const char *when)
+{
+    static int said;
+    int p = gps_power_on(CAP_POWER);
+    if (p == 1) qlog("gps", "cap's 5 V power was off%s: switched on", when);
+    else if (p == -2 && !said) { said = 1; qlog("gps", "cap's 5 V power is off and can't be switched on (%s: not in the gpio group, or reboot needed)", CAP_POWER); }
+}
 
 void latlon_to_grid(double lat, double lon, char g[7])
 {
@@ -89,6 +141,7 @@ void gps_feed_line(const char *line, double burst_start)
     int n = fields(buf, f, 24);
     const char *type = f[0] + 2;   /* skip talker GP/GN/BD */
     pthread_mutex_lock(&g_lock);
+    g_ok_at = clk_mono();
     if (!strcmp(type, "RMC") && n >= 10) {
         /* hhmmss.ss, A/V, lat, N, lon, E, sog, cog, ddmmyy */
         int valid = f[2][0] == 'A';
@@ -178,8 +231,14 @@ static void *gps_thread(void *arg)
     (void)arg;
     char line[160];
     size_t ll = 0;
-    double burst = 0, last_byte = 0, retry_at = 0;
+    double burst = 0, last_byte = 0, retry_at = 0, power_at = clk_mono();
     while (g_run) {
+        if (gps_data() == GPS_DATA_NONE) {               /* silent: the last fix no longer stands */
+            pthread_mutex_lock(&g_lock);
+            g_st.fix = g_st.time_valid = g_st.sats = 0;
+            pthread_mutex_unlock(&g_lock);
+            if (g_cap && clk_mono() - power_at > 2 * gps_quiet_s) { power_at = clk_mono(); cap_power(" again"); }
+        }
         if (g_fd < 0) {                                  /* gpsd went away: reconnect every 5 s */
             if (clk_mono() < retry_at) { usleep(200000); continue; }
             g_fd = gpsd_connect(g_gpsd);
@@ -203,6 +262,9 @@ static void *gps_thread(void *arg)
         /* A gap of >300 ms means this read starts a new once-per-second burst. */
         if (now - last_byte > 0.3) { burst = now; g_burst_used = 0; }
         last_byte = now;
+        pthread_mutex_lock(&g_lock);
+        g_rx_at = now;
+        pthread_mutex_unlock(&g_lock);
         for (ssize_t i = 0; i < r; ++i) {
             char c = buf[i];
             if (c == '\n' || c == '\r') {
@@ -217,6 +279,9 @@ int gps_start(const char *dev, int baud, int latency_ms)
 {
     g_latency = latency_ms / 1000.0;
     g_err[0] = 0;
+    g_rx_at = g_ok_at = clk_mono();
+    g_cap = is_cap_port(dev);
+    if (g_cap) cap_power("");
     if (!strncmp(dev, "gpsd", 4) && (dev[4] == 0 || dev[4] == ':')) {
         /* "gpsd" (every GPS gpsd reads), "gpsd:/dev/ttyACM3" (just that one),
          * or "gpsd:host:port" (another gpsd) */

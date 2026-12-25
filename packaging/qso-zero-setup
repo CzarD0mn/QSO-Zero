@@ -11,7 +11,7 @@ EXAMPLE=/usr/share/qso-zero/qso-zero.conf.example
 [ -f "$EXAMPLE" ] || EXAMPLE=/usr/local/share/qso-zero/qso-zero.conf.example
 ME=$(id -un)
 # the uConsole build draws in a desktop window: no framebuffer / keyboard access needed
-case "$(qso-zero --version 2>/dev/null)" in *uConsole*) UCONSOLE=1; GROUPS_NEEDED="dialout audio" ;; *) UCONSOLE=0; GROUPS_NEEDED="dialout audio video input" ;; esac
+case "$(qso-zero --version 2>/dev/null)" in *uConsole*) UCONSOLE=1; GROUPS_NEEDED="dialout audio" ;; *) UCONSOLE=0; GROUPS_NEEDED="dialout audio video input gpio" ;; esac
 
 ok()   { printf '  \033[32mOK\033[0m    %s\n' "$*"; }
 warn() { printf '  \033[33mWARN\033[0m  %s\n' "$*"; }

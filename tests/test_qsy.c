@@ -21,7 +21,7 @@ static int fails;
 
 static volatile long long g_vfo = 7150000;            /* radio starts on 40 m, off the FT8 spot */
 static volatile long long g_refuse_lo, g_refuse_hi;   /* radio silently ignores these */
-static volatile int g_sets, g_no_data_mode, g_mode_sets;
+static volatile int g_sets, g_no_data_mode, g_mode_sets, g_no_cw, g_late_reply;
 static char g_mode[16] = "USB";
 static int g_pb = 2400;
 static volatile int g_qmx_sim;      /* >0: a QMX whose SSB "Filter RX" is this many Hz (it ignores the passband asked for) */
@@ -55,14 +55,18 @@ static void *fake_rigctld(void *arg)
                     sscanf(buf + 3, "%15s %d", m, &pb);
                     ++g_mode_sets;
                     if (g_no_data_mode && !strncmp(m, "PKT", 3)) snprintf(out, sizeof out, "set_mode:\nRPRT -11\n");   /* like a G90 */
+                    else if (g_no_cw && !strcmp(m, "CW")) snprintf(out, sizeof out, "set_mode:\nRPRT -11\n");
                     else {
                         snprintf(g_mode, sizeof g_mode, "%s", m);
                         if (g_qmx_sim) g_pb = g_qmx_sim;
                         else if (pb) g_pb = pb;
                         snprintf(out, sizeof out, "set_mode:\nRPRT 0\n");
                     }
-                } else if (!strcmp(buf, "+m"))
-                    snprintf(out, sizeof out, "get_mode:\nMode: %s\nPassband: %d\nRPRT 0\n", g_mode, g_pb);
+                } else if (!strcmp(buf, "+m")) {
+                    int o = 0;
+                    if (g_late_reply) { g_late_reply = 0; o = snprintf(out, sizeof out, "get_freq:\nFrequency: %lld\nRPRT 0\n", g_vfo); }   /* answer to a timed-out command */
+                    snprintf(out + o, sizeof out - o, "get_mode:\nMode: %s\nPassband: %d\nRPRT 0\n", g_mode, g_pb);
+                }
                 else
                     snprintf(out, sizeof out, "%s:\nRPRT 0\n", buf + 1);
                 send(c, out, strlen(out), MSG_NOSIGNAL);
@@ -239,25 +243,26 @@ int main(void)
 
     printf("[10] Setup lists only the current mode's options\n");
     {
-        /* item 1 is FT8's (CQ modifier), 2-15 JS8's (incl. GHOSTNET + APRS), 16-18 WSPR's (see views.c) */
+        /* item 1 is FT8's (CQ modifier), 2-15 JS8's (incl. GHOSTNET + APRS), 16-18 WSPR's, 19-28 BCN's (see views.c) */
         op_mode_t md[] = {MODE_FT8, MODE_JS8, MODE_WSPR};
         int want_ft8[] = {1, 0, 0}, want_js8[] = {0, 14, 0}, want_wspr[] = {0, 0, 3};
         for (int k = 0; k < 3; ++k) {
             a.mode = md[k]; a.screen = 1; a.menu_sel = 0;
-            int seen[64] = {0}, ft8 = 0, js8 = 0, wspr = 0;
+            int seen[64] = {0}, ft8 = 0, js8 = 0, wspr = 0, bcn = 0;
             keyev_t dn = {K_DOWN, 0, 0};
-            for (int n = 0; n < 50; ++n) { ui_key(&a, &dn); seen[a.menu_sel] = 1; }
+            for (int n = 0; n < 60; ++n) { ui_key(&a, &dn); seen[a.menu_sel] = 1; }
             ft8 = seen[1];
             for (int i = 2; i <= 15; ++i) js8 += seen[i];
             for (int i = 16; i <= 18; ++i) wspr += seen[i];
-            CHECK(ft8 == want_ft8[k] && js8 == want_js8[k] && wspr == want_wspr[k],
-                  "%s: %d FT8, %d JS8, %d WSPR items reachable", mode_name(md[k]), ft8, js8, wspr);
+            for (int i = 19; i <= 28; ++i) bcn += seen[i];
+            CHECK(ft8 == want_ft8[k] && js8 == want_js8[k] && wspr == want_wspr[k] && !bcn,
+                  "%s: %d FT8, %d JS8, %d WSPR, %d BCN items reachable", mode_name(md[k]), ft8, js8, wspr, bcn);
         }
         a.mode = MODE_JS8; a.screen = 1; a.menu_sel = 3;      /* on a JS8 item... */
         a.mode = MODE_FT8;                                    /* ...then the mode changes */
         keyev_t dn = {K_DOWN, 0, 0};
         ui_key(&a, &dn);
-        CHECK(a.menu_sel == 19, "cursor on a hidden item moves to the next shown one (Band), got %d", a.menu_sel);
+        CHECK(a.menu_sel == 29, "cursor on a hidden item moves to the next shown one (Band), got %d", a.menu_sel);
         a.screen = 0; a.mode = MODE_JS8;
     }
 
@@ -400,6 +405,125 @@ int main(void)
         snprintf(a.cfg.rig_device, sizeof a.cfg.rig_device, "/dev/ttyACM0");
         app_use_radio(&a, "qmxplus");
         CHECK(!strcmp(a.cfg.rig_device, "/dev/ttyACM0"), "same radio picked again: CAT port kept");
+    }
+
+    printf("[15] BCN: NCDXF beacons, only on the bands the radio has\n");
+    {
+        a.tx_active = 0;
+        static const struct { const char *id; unsigned want; const char *what; } qv[] = {
+            {"qmx", 0x01, "QMX 80-20m: 20 m only"}, {"qmxmid", 0x07, "QMX 60-15m: 20/17/15 m"},
+            {"qmxhigh", 0x1F, "QMX 20-10m: all five"}, {"ft891", 0x1F, "FT-891: all five"}};
+        for (int i = 0; i < 4; ++i) {
+            app_use_radio(&a, qv[i].id);
+            for (int k = 0; k < 60 && a.rig_busy; ++k) wait_s(0.1);
+            CHECK(app_bcn_bands(&a) == qv[i].want, "%s (beacon bands 0x%02X)", qv[i].what, app_bcn_bands(&a));
+        }
+        app_use_radio(&a, "qmx");
+        for (int k = 0; k < 60 && a.rig_busy; ++k) wait_s(0.1);
+        app_set_mode(&a, MODE_FT8);
+        app_set_band(&a, 3);                               /* on 40 m */
+        a.cfg.bcn_scan = 1;
+        a.cfg.auto_qsy = 0;                                /* BCN tunes anyway */
+        app_set_mode(&a, MODE_BCN);
+        CHECK(a.mode == MODE_BCN && a.band == 5 && g_vfo == 14100000 && !strcmp(g_mode, "CW") && g_pb == 500 && a.bcn_in_cw,
+              "QMX 80-20m: BCN goes to 20 m, radio in CW 500 Hz on 14.100 (vfo %lld, %s %d)", g_vfo, g_mode, g_pb);
+        CHECK(app_bands(&a) == 1u << 5, "band keys: 20 m only (0x%03X)", app_bands(&a));
+        app_set_band(&a, 3);
+        CHECK(a.band == 5 && strstr(a.status, "no beacons on 40m"), "40 m refused: \"%s\"", a.status);
+        app_use_radio(&a, "qmxmid");
+        for (int k = 0; k < 60 && a.rig_busy; ++k) wait_s(0.1);
+        double t0 = 1764979200.0;                          /* 00:00 UTC */
+        a.cfg.bcn_dwell = 3;
+        CHECK(app_bcn_band_now(&a, t0 + 10) == 5 && app_bcn_band_now(&a, t0 + 190) == 6 && app_bcn_band_now(&a, t0 + 370) == 7 &&
+              app_bcn_band_now(&a, t0 + 545) == 5, "QMX 60-15m scan, 3 min each: 20 -> 17 -> 15 -> 20 m");
+        a.cfg.bcn_scan = 0;
+        app_set_band(&a, 7);
+        CHECK(a.band == 7 && g_vfo == 21150000 && app_bcn_band_now(&a, t0 + 10) == 7, "hold 15 m: CW on 21.150, stays (vfo %lld)", g_vfo);
+        a.cfg.bcn_pitch = 600;
+        app_set_band(&a, a.band);
+        CHECK(g_vfo == 21150000 && fabsf(a.bcn_cw_pitch - 600) < 1, "pitch 600 Hz in CW: dial stays on the beacon, tone 600 (%.0f)", a.bcn_cw_pitch);
+        snprintf(g_mode, sizeof g_mode, "PKTUSB");          /* radio restored its band's mode (X6200) */
+        a.bcn_tuned = 0;                                    /* a while after the band change */
+        app_bcn_check_mode(&a);
+        CHECK(!strcmp(g_mode, "CW") && a.bcn_in_cw && g_vfo == 21150000, "radio left CW: noticed, CW set again (%s, vfo %lld)", g_mode, g_vfo);
+        a.bcn_tuned = 0;
+        app_bcn_check_mode(&a);
+        CHECK(!strcmp(g_mode, "CW") && a.bcn_in_cw, "...and it stays in CW");
+        g_late_reply = 1;                                   /* a late reply waiting: not taken as the mode */
+        a.bcn_tuned = 0;
+        app_bcn_check_mode(&a);
+        CHECK(!strcmp(g_mode, "CW") && a.bcn_in_cw && g_vfo == 21150000 && !(a.band_rejected & (1u << a.band)),
+              "late reply to another command dropped: still CW, band not skipped");
+        for (int i = 0; i < 3; ++i) { snprintf(g_mode, sizeof g_mode, "PKTUSB"); a.bcn_tuned = 0; app_bcn_check_mode(&a); }
+        CHECK(!a.bcn_in_cw && strcmp(g_mode, "CW") && g_vfo == 21149400, "radio keeps leaving CW: USB-D, dial a pitch below (%s, vfo %lld)", g_mode, g_vfo);
+        a.cfg.bcn_cw = 0;                                   /* Setup > Radio mode: USB-D */
+        app_set_band(&a, a.band);
+        CHECK(g_vfo == 21149400 && !a.bcn_in_cw, "USB-D, pitch 600: dial 21.1494 (vfo %lld)", g_vfo);
+        a.cfg.bcn_pitch = 700;
+        app_set_band(&a, a.band);
+        CHECK(!strcmp(g_mode, "USB") && g_pb == 3200 && g_vfo == 21149300, "QMX in USB-D: USB 3.2 kHz as for the other modes, 21.1493 (%s %d)", g_mode, g_pb);
+        a.cfg.bcn_cw = 1;
+        g_no_cw = 1;                                        /* a radio that won't do CW over CAT */
+        app_set_band(&a, a.band);
+        CHECK(!a.bcn_in_cw && !strcmp(g_mode, "USB") && g_vfo == 21149300, "radio refuses CW: USB-D, dial a pitch below (vfo %lld, %s)", g_vfo, g_mode);
+        g_no_cw = 0;
+        app_set_band(&a, a.band);
+        CHECK(!a.bcn_in_cw && g_vfo == 21149300, "...and it isn't asked again until it reconnects");
+
+        printf("  receive only\n");
+        a.ntxq = 0;
+        app_tune(&a, 10);
+        CHECK(a.ntxq == 0 && strstr(a.status, "receive only"), "tune refused: \"%s\"", a.status);
+        snprintf(a.input, sizeof a.input, "CQ K1ABC FN42");
+        a.input_len = (int)strlen(a.input);
+        app_submit_input(&a);
+        CHECK(a.ntxq == 0 && strstr(a.status, "receive only"), "typed text not sent: \"%s\"", a.status);
+        a.screen = 1; a.menu_sel = 0;
+        int seen[64] = {0};
+        keyev_t dn = {K_DOWN, 0, 0};
+        for (int n = 0; n < 60; ++n) { ui_key(&a, &dn); seen[a.menu_sel] = 1; }
+        int bcn = 0;
+        for (int i = 19; i <= 28; ++i) bcn += seen[i];
+        /* 19 bands 20 dwell (scan only) 21 radio mode 22 pitch 23 heard 24 clock (shown) 25 lines 26 log 27 clear 28 TX (shown) */
+        CHECK(bcn == 7 && seen[19] && !seen[20] && seen[21] && !seen[24] && !seen[28], "Setup: beacon bands, radio mode, pitch, heard when, map lines, log, clear (%d)", bcn);
+        /* 29 Band 30 Auto freq 39 Audio out 40 Out level 42 TX level 46 PSKReporter 47 Tune; 36 Audio in 37 In level */
+        CHECK(!seen[29] && !seen[30] && !seen[39] && !seen[40] && !seen[42] && !seen[46] && !seen[47] && seen[36] && seen[37],
+              "no Band / Auto freq / Audio out / Out level / TX level / PSKReporter / Tune; Audio in + In level stay");
+        a.screen = 0;
+        keyev_t tab = {K_TAB, 0, 0};
+        ui_key(&a, &tab);
+        CHECK(a.mode == MODE_FT8, "Tab after BCN: back to FT8");
+        unsigned keep = a.band_mask;
+        a.band_mask = 0x01F;                               /* a radio without 20-10 m */
+        a.mode = MODE_WSPR;
+        CHECK(app_next_mode(&a, 1) == MODE_FT8, "no beacon bands: Tab skips BCN");
+        a.mode = MODE_FT8;
+        app_set_mode(&a, MODE_BCN);
+        CHECK(a.mode == MODE_FT8 && strstr(a.status, "none of the beacon bands"), "and BCN is refused: \"%s\"", a.status);
+        a.band_mask = keep;
+
+        printf("  results\n");
+        app_set_mode(&a, MODE_BCN);
+        bcn_result_t r = {.dashes = 3, .snr = {21, 11, 2}, .pitch = 700};
+        app_bcn_result(&a, 0, bcn_find("OH2B"), &r, t0);
+        CHECK(a.bcn[0][13].dashes == 3 && a.bcn[0][13].snr == 21 && a.bcn_last == 13, "OH2B on 20 m: 3 dashes (down to 1 W), +21 dB");
+        a.cfg.bcn_log = 0;
+        app_bcn_clear(&a);
+        CHECK(a.bcn[0][13].utc == 0 && a.bcn_last == -1, "Clear results");
+
+        printf("  the next start: the mode and band last used\n");
+        char lp[64];
+        snprintf(lp, sizeof lp, "%s.last", cfg);
+        FILE *lf = fopen(lp, "r");
+        char lt[256] = "";
+        if (lf) { size_t got = fread(lt, 1, sizeof lt - 1, lf); lt[got] = 0; fclose(lf); }
+        CHECK(strstr(lt, "mode = BCN") && strstr(lt, "band = 15m"), "kept in %s: mode BCN, band 15m", strrchr(lp, '/') + 1);
+        app_set_mode(&a, MODE_JS8);
+        app_set_band(&a, 5);
+        static app_t b;
+        app_init(&b, cfg, 0);
+        CHECK(b.mode == MODE_JS8 && b.band == 5, "restart: JS8 on 20m again (mode %s, band %d)", mode_name(b.mode), b.band);
+        unlink(lp);
     }
 
     printf(fails ? "\n%d FAILED\n" : "\nall passed\n", fails);

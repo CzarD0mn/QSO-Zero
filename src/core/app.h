@@ -9,8 +9,10 @@
 #include "battery.h"
 #include "audio/mixer.h"
 #include "rig/radios.h"
+#include "dsp/beacon.h"
 
-typedef enum { MODE_FT8 = 0, MODE_FT4, MODE_JS8, MODE_WSPR, MODE_COUNT } op_mode_t;
+/* BCN: listen to the NCDXF / IARU beacons (receive only) */
+typedef enum { MODE_FT8 = 0, MODE_FT4, MODE_JS8, MODE_WSPR, MODE_BCN, MODE_COUNT } op_mode_t;
 /* FT8 and FT4 share messages, the auto-sequencer and the CQ modifier */
 static inline int mode_is_ft(op_mode_t m) { return m == MODE_FT8 || m == MODE_FT4; }
 
@@ -111,6 +113,17 @@ typedef struct app {
     double     tune_secs;         /* length of the queued tune carrier */
     ft8seq_t   seq;
 
+    /* BCN: the latest from each beacon on each band (utc 0 = not heard from
+     * yet: never listened, or cleared). dashes 0 = listened, nothing heard. */
+    struct { int8_t dashes; int8_t snr; double utc; } bcn[BCN_NBANDS][BCN_COUNT];
+    int        bcn_view;          /* map band tab, 0 = 20 m .. 4 = 10 m */
+    int        bcn_last;          /* beacon of the last slot listened to (-1 none) */
+    int        bcn_last_k;        /* its BCN band */
+    bcn_result_t bcn_last_res;
+    double     bcn_tuned;         /* UTC the radio last changed band in BCN (slots across it are skipped) */
+    int        bcn_in_cw;         /* the radio is in CW mode now (else USB-D) */
+    float      bcn_cw_pitch;      /* CW mode: the tone the radio makes (its CW pitch, read back or the setting) */
+
     /* JS8 automation */
     heard_t    heard[MAX_HEARD];
     int        nheard;
@@ -163,6 +176,13 @@ double mode_period(const app_t *a);    /* seconds: FT8 15, FT4 7.5, JS8 by speed
 int  app_init(app_t *a, const char *config_path, int hw);
 void app_shutdown(app_t *a);
 void app_set_mode(app_t *a, op_mode_t m);
+op_mode_t app_next_mode(const app_t *a, int dir);   /* Tab / Setup: the next mode (BCN only on radios with 20-10 m) */
+/* BCN: the beacon bands (bit k = BCN band k, 20 m .. 10 m) this radio covers */
+unsigned app_bcn_bands(const app_t *a);
+int  app_bcn_band_now(const app_t *a, double utc);  /* table band to be on at utc (scan or hold) */
+void app_bcn_clear(app_t *a);
+void app_bcn_check_mode(app_t *a);   /* BCN: radio really still in CW? else set it again / USB-D */
+void app_bcn_result(app_t *a, int k, int beacon, const bcn_result_t *r, double utc);   /* store + log one slot */
 void app_set_band(app_t *a, int band);      /* explicit band choice: always tunes */
 void app_step_band(app_t *a, int dir);
 /* Setup pickers: change the radio, CAT port or sound cards and reconnect

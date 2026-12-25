@@ -2,13 +2,15 @@
 set -e
 if [ "$1" = configure ]; then
     if [ -d /run/systemd/system ]; then systemctl daemon-reload || true; fi
+    # the switch for the LoRa / GPS cap's power (also done at every boot)
+    if command -v systemd-tmpfiles >/dev/null; then systemd-tmpfiles --create qso-zero.conf 2>/dev/null || true; fi
     # Give the user who installed it access to the radio (dialout), sound
     # devices and their levels (audio), the screen (video) and keyboard
-    # (input). Takes effect at the next login / reboot.
+    # (input), and the cap's power switch (gpio). Takes effect at the next login / reboot.
     U="${SUDO_USER:-}"
     if [ -n "$U" ] && [ "$U" != root ] && id "$U" >/dev/null 2>&1; then
         added=""
-        for g in dialout audio video input; do
+        for g in dialout audio video input gpio; do
             if getent group "$g" >/dev/null && ! id -nG "$U" | tr ' ' '\n' | grep -qx "$g"; then
                 usermod -aG "$g" "$U" && added="$added $g"
             fi

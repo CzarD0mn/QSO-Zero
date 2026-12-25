@@ -1,6 +1,7 @@
 /* QSO-Zero - screens. Compact layout targets the 320x170 ST7789; the large
  * layout is drawn on a 640x360 canvas and integer-scaled to HDMI. */
 #include "views.h"
+#include <ctype.h>
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -53,6 +54,7 @@ static int band_bw(const app_t *a)
     if (a->mode == MODE_FT8) return 50;
     if (a->mode == MODE_FT4) return 83;
     if (a->mode == MODE_WSPR) return 6;
+    if (a->mode == MODE_BCN) return 50;
     return (int)js8_submode_info((js8_submode_t)a->js8_sub)->bandwidth;
 }
 
@@ -286,6 +288,7 @@ static void draw_input(app_t *a, surface_t *s, int x, int y, int w)
         if (!a->input_len) {
             const char *hint = mode_is_ft(a->mode) ? "ENT reply  ^Q CQ  TAB mode  ESC setup"
                              : a->mode == MODE_JS8 ? "type msg  ^E HB  ^Q CQ  ESC setup"
+                             : a->mode == MODE_BCN ? "</> map band  PgUp/Dn hold a band  ESC setup"
                                                    : "^W beacon  ^U tune  ESC setup";
             gfx_text_n(s, xx + 8, y + 2, hint, cols - 3, C_FAINT, 1);
         }
@@ -439,7 +442,8 @@ static void render_large_main(app_t *a, surface_t *s)
     if (clk_source() == CLK_GPS)
         snprintf(buf, sizeof buf, "GPS %s %d sats  clk %+.3fs", g.fix ? "FIX" : "NOFIX", g.sats, clk_offset());
     else
-        snprintf(buf, sizeof buf, "CLOCK: system (no GPS time)");
+        snprintf(buf, sizeof buf, "CLOCK: system (%s)", !a->gps_ok ? "no GPS time" : gps_data() == GPS_DATA_NONE ? "no GPS data"
+                                                        : gps_data() == GPS_DATA_BAD ? "GPS baud?" : "GPS: no fix yet");
     gfx_text(s, px + 6, py + 52, buf, clk_locked() ? C_MINT : C_ORANGE, 1);
 
     float lvl = audio_rx_level();
@@ -493,6 +497,445 @@ static void render_large_main(app_t *a, surface_t *s)
 }
 
 /* ------------------------------------------------------------------ */
+/* BCN: NCDXF / IARU beacons - short waterfall, the beacon now, a map   */
+/* ------------------------------------------------------------------ */
+
+/* crude continents, (lon, lat) in degrees, one polygon after another */
+static const int16_t k_land[][2] = {
+    {-168,65}, {-165,70}, {-150,71}, {-130,70}, {-115,73}, {-95,72}, {-85,70}, {-80,73}, {-65,68}, {-62,60}, {-55,52},
+    {-66,45}, {-70,42}, {-76,38}, {-80,32}, {-81,25}, {-84,30}, {-90,29}, {-97,27}, {-97,21}, {-92,18}, {-88,21},
+    {-87,16}, {-83,10}, {-78,8}, {-80,7}, {-85,10}, {-92,14}, {-105,20}, {-110,24}, {-115,30}, {-118,34}, {-124,40},
+    {-124,48}, {-130,55}, {-140,60}, {-150,60}, {-158,57}, {-165,60}, {-55,60}, {-45,60}, {-20,70}, {-20,80},
+    {-60,82}, {-70,77}, {-55,70}, {-78,8}, {-72,12}, {-62,11}, {-52,5}, {-35,-5}, {-38,-13}, {-41,-22}, {-48,-26},
+    {-58,-34}, {-62,-40}, {-66,-46}, {-68,-55}, {-74,-50}, {-73,-40}, {-71,-30}, {-70,-18}, {-76,-14}, {-81,-5},
+    {-80,0}, {-10,36}, {-9,43}, {-2,44}, {-5,48}, {0,50}, {5,53}, {8,57}, {5,62}, {12,66}, {20,70}, {30,71}, {40,67},
+    {60,70}, {80,73}, {100,77}, {120,73}, {140,72}, {160,70}, {180,68}, {180,65}, {170,60}, {160,58}, {156,51},
+    {140,53}, {142,47}, {135,43}, {129,35}, {122,40}, {120,30}, {110,20}, {108,11}, {104,9}, {101,14}, {100,3},
+    {104,1}, {98,8}, {92,20}, {88,22}, {80,15}, {77,8}, {73,20}, {67,25}, {57,25}, {52,30}, {48,30}, {56,23}, {59,22},
+    {52,16}, {43,13}, {39,21}, {34,28}, {35,33}, {33,36}, {27,36}, {26,40}, {23,38}, {22,36}, {19,40}, {16,38},
+    {12,44}, {8,44}, {3,42}, {0,39}, {-5,36}, {-17,21}, {-17,14}, {-12,7}, {-4,5}, {8,4}, {10,-2}, {13,-12}, {12,-18},
+    {15,-27}, {18,-34}, {25,-34}, {32,-28}, {35,-22}, {40,-15}, {40,-5}, {51,11}, {43,12}, {37,20}, {33,31}, {20,32},
+    {10,37}, {-2,35}, {-10,33}, {-13,27}, {114,-22}, {122,-17}, {130,-12}, {137,-12}, {142,-11}, {146,-19}, {153,-26},
+    {150,-37}, {141,-38}, {135,-34}, {129,-32}, {115,-34}, {130,31}, {134,34}, {140,36}, {142,40}, {141,45}, {145,44},
+    {140,42}, {140,38}, {136,34}, {-5,50}, {1,51}, {0,54}, {-3,58}, {-6,57}, {-4,54}, {172,-34}, {178,-38}, {175,-42},
+    {170,-46}, {167,-46}, {172,-41}, {109,1}, {117,7}, {119,1}, {116,-4}, {110,-3}, {95,5}, {106,-6}, {102,-4},
+    {44,-25}, {50,-15}, {49,-12}, {44,-17}, {-25,64}, {-14,64}, {-14,66}, {-22,66},
+};
+static const int k_land_start[] = {0, 39, 46, 65, 129, 153, 165, 174, 180, 186, 191, 194, 198, 202};
+
+/* colour of a result: 1 = only 100 W heard (orange) .. 4 = down to 100 mW (mint) */
+static uint16_t bcn_color(int dashes)
+{
+    switch (dashes) {
+    case 1: return C_ORANGE;
+    case 2: return C_SUN;
+    case 3: return C_CYAN;
+    case 4: return C_MINT;
+    default: return C_FAINT;
+    }
+}
+
+static const char *k_step_name[4] = {"100W", "10W", "1W", "100mW"};
+
+/* Maidenhead -> centre of the square, degrees */
+static void grid_ll(const char *g, float *lat, float *lon)
+{
+    *lat = 0;
+    *lon = 0;
+    if (strlen(g) < 4) return;
+    *lon = (toupper((unsigned char)g[0]) - 'A') * 20 - 180 + (g[2] - '0') * 2 + 1;
+    *lat = (toupper((unsigned char)g[1]) - 'A') * 10 - 90 + (g[3] - '0') + 0.5f;
+    if (strlen(g) >= 6 && isalpha((unsigned char)g[4]) && isalpha((unsigned char)g[5])) {
+        *lon += -1 + (tolower((unsigned char)g[4]) - 'a') * (2.0f / 24) + 1.0f / 24;
+        *lat += -0.5f + (tolower((unsigned char)g[5]) - 'a') * (1.0f / 24) + 0.5f / 24;
+    }
+}
+
+static void draw_line(surface_t *s, int x0, int y0, int x1, int y1, uint16_t c)
+{
+    int dx = abs(x1 - x0), sx = x0 < x1 ? 1 : -1, dy = -abs(y1 - y0), sy = y0 < y1 ? 1 : -1, e = dx + dy;
+    for (;;) {
+        gfx_pixel(s, x0, y0, c);
+        if (x0 == x1 && y0 == y1) return;
+        int e2 = 2 * e;
+        if (e2 >= dy) { e += dy; x0 += sx; }
+        if (e2 <= dx) { e += dx; y0 += sy; }
+    }
+}
+
+static void draw_ring(surface_t *s, int cx, int cy, int r, uint16_t c)
+{
+    for (int a = 0; a < 64; ++a) {
+        double t = a * 2 * M_PI / 64;
+        gfx_pixel(s, cx + (int)lround(r * cos(t)), cy + (int)lround(r * sin(t)), c);
+    }
+}
+
+/* equirectangular, 80 N to 58 S (no beacons further south) */
+#define MAP_LAT0 80.0f
+#define MAP_LAT1 -58.0f
+static void map_xy(int x0, int y0, int w, int h, float lat, float lon, int *px, int *py)
+{
+    *px = x0 + (int)lroundf((lon + 180) / 360 * (w - 1));
+    *py = y0 + (int)lroundf((MAP_LAT0 - lat) / (MAP_LAT0 - MAP_LAT1) * (h - 1));
+}
+
+/* scanline fill of one polygon (even-odd), then its outline */
+static void fill_poly(surface_t *s, const int (*p)[2], int n, uint16_t fill, uint16_t edge)
+{
+    int ymin = 1 << 30, ymax = -(1 << 30);
+    for (int i = 0; i < n; ++i) { if (p[i][1] < ymin) ymin = p[i][1]; if (p[i][1] > ymax) ymax = p[i][1]; }
+    int xs[64];
+    for (int y = ymin; y <= ymax; ++y) {
+        int m = 0;
+        for (int i = 0, j = n - 1; i < n && m < 64; j = i++) {
+            int ya = p[j][1], yb = p[i][1];
+            if ((ya <= y && yb > y) || (yb <= y && ya > y))
+                xs[m++] = p[j][0] + (int)lround((double)(y - ya) * (p[i][0] - p[j][0]) / (yb - ya));
+        }
+        for (int i = 1; i < m; ++i) { int v = xs[i], k = i; while (k && xs[k - 1] > v) { xs[k] = xs[k - 1]; --k; } xs[k] = v; }
+        for (int i = 0; i + 1 < m; i += 2) gfx_hline(s, xs[i], y, xs[i + 1] - xs[i] + 1, fill);
+    }
+    for (int i = 0, j = n - 1; i < n; j = i++) draw_line(s, p[j][0], p[j][1], p[i][0], p[i][1], edge);
+}
+
+/* a result fades towards "not heard" over an hour: the band moves on */
+static uint16_t bcn_aged(uint16_t c, double utc, double now)
+{
+    double age = now - utc;
+    if (age < 1800) return c;
+    int t = age > 5400 ? 160 : (int)((age - 1800) / 3600 * 160);
+    return gfx_lerp(c, C_FAINT, t);
+}
+
+static void draw_bcn_map(app_t *a, surface_t *s, int x0, int y0, int w, int h, int k, int labels, int now_beacon)
+{
+    double now = clk_now();
+    gfx_fill(s, x0, y0, w, h, C_BG);
+    int px, py, qx, qy;
+    for (int lon = -150; lon < 180; lon += 30) { map_xy(x0, y0, w, h, 0, (float)lon, &px, &py); gfx_vline(s, px, y0, h, C_PANEL); }
+    for (int lat = 60; lat >= -30; lat -= 30) { map_xy(x0, y0, w, h, (float)lat, 0, &px, &py); gfx_hline(s, x0, py, w, C_PANEL); }
+    int npoly = (int)(sizeof k_land_start / sizeof *k_land_start) - 1;
+    for (int q = 0; q < npoly; ++q) {
+        int pts[64][2], n = 0;
+        for (int i = k_land_start[q]; i < k_land_start[q + 1] && n < 64; ++i, ++n)
+            map_xy(x0, y0, w, h, k_land[i][1], k_land[i][0], &pts[n][0], &pts[n][1]);
+        fill_poly(s, (const int (*)[2])pts, n, C_PANEL2, C_GRID);
+    }
+    float hl, hn;
+    grid_ll(a->cfg.grid, &hl, &hn);
+    int hx, hy;
+    map_xy(x0, y0, w, h, hl, hn, &hx, &hy);
+    if (a->cfg.bcn_lines)
+        for (int i = 0; i < BCN_COUNT; ++i)
+            if (a->bcn[k][i].dashes > 0) {
+                const bcn_station_t *b = bcn_station(i);
+                map_xy(x0, y0, w, h, b->lat, b->lon, &qx, &qy);
+                draw_line(s, hx, hy, qx, qy, bcn_aged(C_GRID, a->bcn[k][i].utc, now));
+            }
+    for (int i = 0; i < BCN_COUNT; ++i) {
+        const bcn_station_t *b = bcn_station(i);
+        map_xy(x0, y0, w, h, b->lat, b->lon, &qx, &qy);
+        int d = a->bcn[k][i].dashes;
+        if (d > 0) gfx_fill(s, qx - 1, qy - 1, 3, 3, bcn_aged(bcn_color(d), a->bcn[k][i].utc, now));
+        else gfx_rect(s, qx - 1, qy - 1, 3, 3, C_FAINT);
+        if (i == now_beacon) draw_ring(s, qx, qy, 4, C_MAGENTA);
+        if (labels && (d > 0 || i == now_beacon)) {
+            int lx = qx + 4;
+            if (lx + gfx_text_w(b->call, 1) > x0 + w) lx = qx - 4 - gfx_text_w(b->call, 1);
+            gfx_text(s, lx, qy - 3, b->call, d > 0 ? bcn_color(d) : C_FAINT, 1);
+        }
+    }
+    gfx_hline(s, hx - 3, hy, 7, C_PINK);
+    gfx_vline(s, hx, hy - 3, 7, C_PINK);
+}
+
+/* the waterfall around the listening pitch (+-500 Hz), the pitch marked */
+static void draw_bcn_waterfall(app_t *a, surface_t *s, int x, int y, int w, int h, float *f0_out, float *f1_out)
+{
+    const uint16_t *pal = theme_wf_palette();
+    float pitch = (float)a->cfg.bcn_pitch;
+    int k = a->band - BCN_BAND0;
+    if (a->bcn_in_cw) pitch = a->bcn_cw_pitch;
+    else if (k >= 0 && k < BCN_NBANDS && a->dial_hz > 0) pitch = (float)(bcn_freq(k) - a->dial_hz);
+    if (pitch < 300 || pitch > 2600) pitch = (float)a->cfg.bcn_pitch;
+    float f0 = pitch - 500, f1 = pitch + 500;
+    if (f0 < 0) { f1 -= f0; f0 = 0; }
+    for (int r = 0; r < h; ++r) {
+        int src = (a->wf_head - r + WF_ROWS) % WF_ROWS;
+        uint16_t *dst = s->px + (size_t)(y + r) * s->w + x;
+        for (int i = 0; i < w; ++i) {
+            int b = (int)((f0 + (f1 - f0) * i / w) / WF_FMAX * WF_BINS);
+            dst[i] = pal[a->wf[src][b < WF_BINS ? b : WF_BINS - 1]];
+        }
+    }
+    int px = x + (int)((pitch - f0) / (f1 - f0) * w);
+    gfx_vline(s, px, y, 3, C_CYAN);
+    gfx_vline(s, px, y + h - 3, 3, C_CYAN);
+    if (f0_out) *f0_out = f0;
+    if (f1_out) *f1_out = f1;
+}
+
+/* how one band went: beacons heard, and the farthest */
+static int bcn_band_stats(app_t *a, int k, int *far_i, int *far_km)
+{
+    int n = 0;
+    *far_i = -1;
+    *far_km = 0;
+    for (int i = 0; i < BCN_COUNT; ++i)
+        if (a->bcn[k][i].dashes > 0) {
+            ++n;
+            int km = grid_distance_km(a->cfg.grid, bcn_station(i)->grid);
+            if (km > *far_km) { *far_km = km; *far_i = i; }
+        }
+    return n;
+}
+
+/* the map's band (left / right), kept on a band this radio covers */
+static int bcn_view_band(app_t *a)
+{
+    unsigned bb = app_bcn_bands(a);
+    if (!bb) return 0;
+    if (a->bcn_view < 0 || a->bcn_view >= BCN_NBANDS || !(bb & (1u << a->bcn_view))) {
+        int k = a->band - BCN_BAND0;
+        a->bcn_view = k >= 0 && k < BCN_NBANDS && (bb & (1u << k)) ? k : __builtin_ctz(bb);
+    }
+    return a->bcn_view;
+}
+
+/* band tabs (only the bands the radio covers); returns the x after them */
+static int draw_bcn_tabs(app_t *a, surface_t *s, int x, int y, int big)
+{
+    unsigned bb = app_bcn_bands(a);
+    int v = bcn_view_band(a), lk = a->band - BCN_BAND0, nb;
+    const band_t *bt = band_table(&nb);
+    for (int k = 0; k < BCN_NBANDS; ++k) {
+        if (!(bb & (1u << k))) continue;
+        char t[8];
+        const char *nm = bt[BCN_BAND0 + k].name;           /* "20m"; the Cardputer has room for "20" */
+        snprintf(t, sizeof t, "%.*s", big ? (int)strlen(nm) : (int)strlen(nm) - 1, nm);
+        int tw = gfx_text_w(t, 1);
+        if (k == v) { gfx_fill(s, x, y, tw + 4, 9, C_CYAN); gfx_text(s, x + 2, y + 1, t, C_BG, 1); }
+        else gfx_text(s, x + 2, y + 1, t, C_DIM, 1);
+        if (k == lk) gfx_hline(s, x, y + 9, tw + 4, C_MAGENTA);   /* listening there now */
+        x += tw + (big ? 10 : 6);
+    }
+    return x;
+}
+
+static void render_compact_bcn(app_t *a, surface_t *s)
+{
+    char buf[64];
+    int nb;
+    const band_t *bt = band_table(&nb);
+    double now = clk_now();
+    int k = a->band - BCN_BAND0;
+    int ok = k >= 0 && k < BCN_NBANDS;
+    gfx_clear(s, C_BG);
+    /* header: mode, band, the beacon frequency, battery, clock */
+    int x = gfx_chip(s, 0, 1, "BCN", C_MAGENTA, C_BG, 1);
+    x = gfx_text(s, x + 4, 2, bt[a->band].name, C_CYAN, 1);
+    fmt_freq(ok ? bcn_freq(k) : a->dial_hz, buf);
+    x = gfx_text(s, x + 6, 2, buf, C_SUN, 1);
+    gfx_chip(s, x + 4, 1, a->bcn_in_cw ? "CW" : "USB", a->bcn_in_cw ? C_MINT : C_DIM, C_BG, 1);   /* the radio's mode */
+    fmt_utc(now, buf, 1);
+    gfx_text(s, s->w - gfx_text_w(buf, 1) - 1, 2, buf, C_TEXT, 1);
+    int gx = s->w - gfx_text_w(buf, 1) - 26;
+    gfx_chip(s, gx, 1, clk_source() == CLK_GPS ? "GPS" : "SYS", clk_locked() ? C_MINT : C_ORANGE, C_BG, 1);
+    draw_battery(a, s, gx - 1, 1, 1);
+    gfx_hgrad(s, 0, 11, s->w, 1, C_MAGENTA, C_CYAN);
+
+    /* short waterfall + the 10 s slot */
+    int ww = 196;
+    draw_bcn_waterfall(a, s, 0, 12, ww, 34, NULL, NULL);
+    double pos = fmod(now, BCN_SLOT_S);
+    gfx_fill(s, 0, 47, ww, 2, C_PANEL2);
+    gfx_hgrad(s, 0, 47, (int)(pos / BCN_SLOT_S * ww), 2, C_PURPLE, C_ORANGE);
+
+    /* beside it: the beacon sending now, then the last slot heard */
+    int X = 200, cols = (s->w - X) / FONT_W;
+    if (ok) {
+        int cur = bcn_on_air(k, now);
+        const bcn_station_t *b = bcn_station(cur);
+        int tx = gfx_text(s, X, 13, b->call, C_MAGENTA, 1);
+        gfx_text_n(s, tx + 6, 13, b->where, cols - (int)strlen(b->call) - 1, C_DIM, 1);
+        snprintf(buf, sizeof buf, "%dkm", grid_distance_km(a->cfg.grid, b->grid));
+        tx = gfx_text(s, X, 22, buf, C_TEXT, 1);
+        gfx_text(s, tx + 6, 22, b->grid, C_DIM, 1);
+    }
+    static const char *k_short[4] = {"100", "10", "1", ".1"};
+    int last = a->bcn_last;
+    for (int d = 0; d < 4; ++d) {
+        int xx = X + d * 30, heard = last >= 0 && d < a->bcn_last_res.dashes;
+        if (heard) gfx_fill(s, xx, 32, 5, 5, bcn_color(d + 1));
+        else gfx_rect(s, xx, 32, 5, 5, C_FAINT);
+        gfx_text(s, xx + 7, 31, k_short[d], heard ? C_TEXT : C_FAINT, 1);
+    }
+    if (ok) {
+        int nx = bcn_on_air(k, now + BCN_SLOT_S);
+        snprintf(buf, sizeof buf, "next %s %ds", bcn_station(nx)->call, (int)(BCN_SLOT_S - pos + 0.99));
+    } else buf[0] = 0;
+    char lb[24] = "";
+    int cw_ok = last >= 0 && a->bcn_last_res.cw[0] && !strcmp(a->bcn_last_res.cw, bcn_station(last)->call);
+    if (last >= 0)
+        snprintf(lb, sizeof lb, a->bcn_last_res.dashes ? "%s %+.0f" : "%s --", bcn_station(last)->call, a->bcn_last_res.snr[0]);
+    /* mint: the callsign was also read from the audio */
+    int lx = gfx_text(s, X, 40, lb, cw_ok ? C_MINT : last >= 0 && a->bcn_last_res.dashes ? C_CYAN : C_FAINT, 1);
+    if (ok && gfx_text_w(buf, 1) > s->w - lx - 8) snprintf(buf, sizeof buf, ">%s", bcn_station(bcn_on_air(k, now + BCN_SLOT_S))->call);
+    if (gfx_text_w(buf, 1) <= s->w - lx - 8 || !lb[0]) gfx_text(s, s->w - gfx_text_w(buf, 1) - 2, 40, buf, C_DIM, 1);
+
+    /* band tabs, how the shown band went, and the map */
+    int v = bcn_view_band(a);
+    int tx = draw_bcn_tabs(a, s, 0, 50, 0);
+    int fi, fkm, n = bcn_band_stats(a, v, &fi, &fkm);
+    snprintf(buf, sizeof buf, "%d/18 heard", n);
+    tx = gfx_text(s, tx + 4, 51, buf, C_TEXT, 1);
+    if (fi >= 0) {
+        snprintf(buf, sizeof buf, "%s %dkm", bcn_station(fi)->call, fkm);
+        gfx_text(s, s->w - gfx_text_w(buf, 1) - 2, 51, buf, C_MINT, 1);
+        gfx_text(s, s->w - gfx_text_w(buf, 1) - 2 - gfx_text_w("far ", 1), 51, "far", C_DIM, 1);
+    }
+    draw_bcn_map(a, s, 0, 61, s->w, s->h - FONT_H - 2 - 62, v, 0, v == k ? bcn_on_air(k, now) : -1);
+    draw_input(a, s, 0, s->h - FONT_H - 2, s->w);
+}
+
+static void render_large_bcn(app_t *a, surface_t *s)
+{
+    char buf[96];
+    int nb;
+    const band_t *bt = band_table(&nb);
+    double now = clk_now();
+    int k = a->band - BCN_BAND0;
+    int ok = k >= 0 && k < BCN_NBANDS;
+    gfx_clear(s, C_BG);
+
+    /* header */
+    gfx_fill(s, 0, 0, s->w, 28, C_PANEL);
+    draw_sun(s, 20, 24, 14);
+    gfx_text(s, 40, 4, "QSO", C_MAGENTA, 2);
+    int x = gfx_text(s, 40 + 3 * 12, 4, "ZERO", C_CYAN, 2);
+    x = gfx_chip(s, x + 10, 4, "BCN", C_MAGENTA, C_BG, 2);
+    x = gfx_text(s, x + 10, 6, bt[a->band].name, C_CYAN, 2);
+    fmt_freq(ok ? bcn_freq(k) : a->dial_hz, buf);
+    x = gfx_text(s, x + 12, 6, buf, C_SUN, 2);
+    gfx_chip(s, x + 10, 6, a->bcn_in_cw ? "CW" : "USB-D", a->bcn_in_cw ? C_MINT : C_DIM, C_BG, 1);
+    fmt_utc(now, buf, 1);
+    gfx_text(s, s->w - gfx_text_w(buf, 2) - 6, 7, buf, C_TEXT, 2);
+    gfx_text(s, s->w - gfx_text_w(buf, 2) - 30, 11, "UTC", C_DIM, 1);
+    /* the clock BCN times its slots by, as on the Cardputer: GPS / SYS, mint when locked */
+    const char *ck = clk_source() == CLK_GPS ? "GPS" : "SYS";
+    int cx = s->w - gfx_text_w(buf, 2) - 36 - gfx_text_w(ck, 1) - 3;
+    gfx_chip(s, cx, 10, ck, clk_locked() ? C_MINT : C_ORANGE, C_BG, 1);
+    draw_battery(a, s, cx - 4, 6, 2);
+    gfx_hgrad(s, 0, 28, s->w, 2, C_MAGENTA, C_CYAN);
+
+    /* short waterfall */
+    gfx_fill(s, 4, 33, 330, 80, C_PANEL);
+    float f0, f1;
+    draw_bcn_waterfall(a, s, 8, 36, 322, 54, &f0, &f1);
+    double pos = fmod(now, BCN_SLOT_S);
+    gfx_fill(s, 8, 92, 322, 3, C_PANEL2);
+    gfx_hgrad(s, 8, 92, (int)(pos / BCN_SLOT_S * 322), 3, C_PURPLE, C_ORANGE);
+    for (int f = ((int)f0 / 250 + 1) * 250; f < f1; f += 250) {
+        snprintf(buf, sizeof buf, "%d", f);
+        int px = 8 + (int)((f - f0) / (f1 - f0) * 322);
+        gfx_text(s, px - gfx_text_w(buf, 1) / 2, 99, buf, C_FAINT, 1);
+    }
+
+    /* the beacon now, and the last slot heard */
+    int px = 338, pw = s->w - px - 4;
+    gfx_fill(s, px, 33, pw, 80, C_PANEL);
+    if (ok) {
+        int cur = bcn_on_air(k, now);
+        const bcn_station_t *b = bcn_station(cur);
+        int tx = gfx_text(s, px + 6, 37, b->call, C_MAGENTA, 2);
+        snprintf(buf, sizeof buf, "%s  %s", b->where, b->grid);
+        gfx_text(s, tx + 8, 43, buf, C_DIM, 1);
+        snprintf(buf, sizeof buf, "%d km from %s %s", grid_distance_km(a->cfg.grid, b->grid), a->cfg.callsign, a->cfg.grid);
+        gfx_text_n(s, px + 6, 56, buf, pw / FONT_W - 2, C_TEXT, 1);
+        snprintf(buf, sizeof buf, "slot %d/18   %d s left   next %s", bcn_slot(now) + 1, (int)(BCN_SLOT_S - pos + 0.99),
+                 bcn_station(bcn_on_air(k, now + BCN_SLOT_S))->call);
+        gfx_text_n(s, px + 6, 66, buf, pw / FONT_W - 2, C_DIM, 1);
+    }
+    int last = a->bcn_last;
+    if (last >= 0) {
+        snprintf(buf, sizeof buf, "last: %s on %s", bcn_station(last)->call, bt[BCN_BAND0 + a->bcn_last_k].name);
+        int lx = gfx_text(s, px + 6, 77, buf, a->bcn_last_res.dashes ? C_CYAN : C_FAINT, 1);
+        if (a->bcn_last_res.cw[0]) {
+            snprintf(buf, sizeof buf, "CW read: %s", a->bcn_last_res.cw);
+            gfx_text(s, lx + 12, 77, buf, !strcmp(a->bcn_last_res.cw, bcn_station(last)->call) ? C_MINT : C_SUN, 1);
+        }
+    } else gfx_text(s, px + 6, 77, "listening... (each slot is 10 s)", C_FAINT, 1);
+    int bwid = (pw - 12 - 3 * 8) / 4;
+    for (int d = 0; d < 4; ++d) {
+        int xx = px + 6 + d * (bwid + 8), heard = last >= 0 && d < a->bcn_last_res.dashes;
+        gfx_fill(s, xx, 88, bwid, 7, C_PANEL2);
+        if (heard) {
+            float f = fmaxf(0.08f, fminf(1, a->bcn_last_res.snr[d] / 30));
+            gfx_fill(s, xx, 88, (int)(bwid * f), 7, bcn_color(d + 1));
+        }
+        gfx_text(s, xx, 99, k_step_name[d], heard ? C_TEXT : C_FAINT, 1);
+        if (heard) snprintf(buf, sizeof buf, "%+.0f", a->bcn_last_res.snr[d]);
+        else snprintf(buf, sizeof buf, "--");
+        gfx_text(s, xx + bwid - gfx_text_w(buf, 1), 99, buf, heard ? bcn_color(d + 1) : C_FAINT, 1);
+    }
+
+    /* map with band tabs */
+    int v = bcn_view_band(a);
+    gfx_fill(s, 4, 117, 452, s->h - 117 - 14, C_PANEL);
+    int tx = draw_bcn_tabs(a, s, 8, 120, 1);
+    int fi, fkm, n = bcn_band_stats(a, v, &fi, &fkm);
+    snprintf(buf, sizeof buf, "%d of 18 heard", n);
+    tx = gfx_text(s, tx + 8, 121, buf, C_TEXT, 1);
+    if (fi >= 0) {
+        tx = gfx_text(s, tx + 12, 121, "farthest", C_DIM, 1);
+        snprintf(buf, sizeof buf, "%s  %d km", bcn_station(fi)->call, fkm);
+        gfx_text(s, tx + 6, 121, buf, C_MINT, 1);
+    }
+    int my = 133, mh = s->h - 14 - 14 - my;
+    draw_bcn_map(a, s, 8, my, 444, mh, v, 1, v == k ? bcn_on_air(k, now) : -1);
+    int ly = my + mh + 3;
+    for (int d = 1; d <= 4; ++d) {
+        int xx = 10 + (d - 1) * 80;
+        gfx_fill(s, xx, ly + 1, 5, 5, bcn_color(d));
+        snprintf(buf, sizeof buf, "heard %s", k_step_name[d - 1]);
+        gfx_text(s, xx + 8, ly, buf, C_DIM, 1);
+    }
+    gfx_rect(s, 332, ly + 1, 5, 5, C_FAINT);
+    gfx_text(s, 340, ly, "not heard", C_DIM, 1);
+    gfx_hline(s, 403, ly + 3, 7, C_PINK);
+    gfx_vline(s, 406, ly, 7, C_PINK);
+    gfx_text(s, 414, ly, "you", C_DIM, 1);
+
+    /* every beacon, on each band the radio covers */
+    int bx = 460, bw2 = s->w - bx - 4;
+    gfx_fill(s, bx, 117, bw2, s->h - 117 - 14, C_PANEL);
+    gfx_text(s, bx + 5, 121, "BEACON", C_DIM, 1);
+    unsigned bb = app_bcn_bands(a);
+    int col[BCN_NBANDS], nc = 0;
+    for (int j = 0; j < BCN_NBANDS; ++j) if (bb & (1u << j)) col[nc++] = j;
+    int cw = nc ? (bw2 - 50) / nc : 0;
+    for (int c = 0; c < nc; ++c) {
+        snprintf(buf, sizeof buf, "%.*s", (int)strlen(bt[BCN_BAND0 + col[c]].name) - 1, bt[BCN_BAND0 + col[c]].name);
+        gfx_text(s, bx + 48 + c * cw + (cw - gfx_text_w(buf, 1)) / 2, 121, buf, col[c] == v ? C_CYAN : C_DIM, 1);
+    }
+    int cur = ok ? bcn_on_air(k, now) : -1;
+    int rh = (s->h - 14 - 133 - 2) / BCN_COUNT;
+    if (rh > 12) rh = 12;
+    for (int i = 0; i < BCN_COUNT; ++i) {
+        int y = 133 + i * rh;
+        if (i == cur) gfx_fill(s, bx + 2, y - 2, bw2 - 4, rh, C_PANEL2);
+        gfx_text(s, bx + 5, y, bcn_station(i)->call, i == cur ? C_MAGENTA : C_TEXT, 1);
+        for (int c = 0; c < nc; ++c) {
+            int xx = bx + 48 + c * cw + cw / 2 - 3, d = a->bcn[col[c]][i].dashes;
+            if (d > 0) gfx_fill(s, xx, y + 1, 6, 6, bcn_aged(bcn_color(d), a->bcn[col[c]][i].utc, now));
+            else if (a->bcn[col[c]][i].utc > 0) gfx_fill(s, xx + 2, y + 3, 2, 2, C_FAINT);   /* listened: nothing */
+        }
+    }
+    draw_input(a, s, 0, s->h - FONT_H - 3, s->w);
+}
+
+/* ------------------------------------------------------------------ */
 /* menu / tools / help                                                  */
 /* ------------------------------------------------------------------ */
 
@@ -507,6 +950,7 @@ enum { MI_MODE,
        MI_SUB, MI_AUTO, MI_HBACK, MI_INFO, MI_STATUS, MI_GHOST, MI_GN80, MI_GN40, MI_GN20,   /* JS8 */
        MI_APRS, MI_APOS, MI_AMSG, MI_ASMS, MI_AMAIL,                                          /* JS8 APRS */
        MI_WRX, MI_WPWR, MI_WPCT,                                                              /* WSPR */
+       MI_BBANDS, MI_BDWELL, MI_BRMODE, MI_BPITCH, MI_BSNR, MI_BCLOCK, MI_BLINES, MI_BLOG, MI_BCLEAR, MI_BTX, /* BCN */
        MI_BAND, MI_QSY, MI_CALL, MI_GRID, MI_RADIO, MI_PORT, MI_BAUD, MI_AIN, MI_AINLVL, MI_AINMETER, MI_AOUT, MI_AOUTLVL, MI_ARESCAN, MI_TXL,
        MI_GPS, MI_GPSBAUD, MI_AGRID, MI_PSK, MI_TUNE, MI_SAVE, MI_QUIT, MI_COUNT };
 
@@ -515,10 +959,30 @@ static int menu_visible(const app_t *a, int i)
     if (i == MI_CQMOD) return mode_is_ft(a->mode);
     if (i >= MI_SUB && i <= MI_AMAIL) return a->mode == MODE_JS8;
     if (i >= MI_WRX && i <= MI_WPCT) return a->mode == MODE_WSPR;
+    if (i == MI_BDWELL) return a->mode == MODE_BCN && a->cfg.bcn_scan;
+    if (i >= MI_BBANDS && i <= MI_BTX) return a->mode == MODE_BCN;
+    /* BCN only listens: no audio out, TX level or tune; it always tunes to
+     * the beacons and has its own band setting; nothing goes to PSKReporter */
+    if (a->mode == MODE_BCN && (i == MI_BAND || i == MI_QSY || i == MI_AOUT || i == MI_AOUTLVL || i == MI_TXL || i == MI_TUNE || i == MI_PSK))
+        return 0;
 #ifndef QSOZERO_UCONSOLE
     if (i == MI_GPS || i == MI_GPSBAUD) return 0;      /* Cardputer: the Cap's GPS, set in the config file */
 #endif
     return 1;
+}
+
+/* rows that only show something (the cursor skips them) */
+static int menu_display_only(int i) { return i == MI_AINMETER || i == MI_BCLOCK || i == MI_BTX; }
+
+/* rows changed with left / right: their value is shown as < value > */
+static int menu_adjustable(int i)
+{
+    switch (i) {
+    case MI_MODE: case MI_CQMOD: case MI_SUB: case MI_AUTO: case MI_HBACK: case MI_GHOST: case MI_WRX: case MI_WPWR: case MI_WPCT:
+    case MI_BAND: case MI_QSY: case MI_AINLVL: case MI_AOUTLVL: case MI_TXL: case MI_AGRID: case MI_PSK:
+    case MI_BBANDS: case MI_BDWELL: case MI_BRMODE: case MI_BPITCH: case MI_BSNR: case MI_BLINES: case MI_BLOG: return 1;
+    default: return 0;
+    }
 }
 
 /* next visible item from `from` in direction dir (wraps) */
@@ -527,7 +991,7 @@ static int menu_step(const app_t *a, int from, int dir)
     int i = from;
     for (int n = 0; n < MI_COUNT; ++n) {
         i = (i + dir + MI_COUNT) % MI_COUNT;
-        if (menu_visible(a, i) && i != MI_AINMETER) return i;   /* the meter row is display-only */
+        if (menu_visible(a, i) && !menu_display_only(i)) return i;
     }
     return MI_MODE;
 }
@@ -593,6 +1057,7 @@ static void menu_value(app_t *a, int i, char *out)
             const char *why = gps_error();
             snprintf(out, 64, "%s  %s", n, !a->gps_ok ? (strstr(why, "in use") ? "busy" : strstr(why, "permission") ? "no permission"
                                                        : strstr(why, "not there") ? "unplugged" : strstr(why, "gpsd") ? "no gpsd" : "not open")
+                                           : gps_data() == GPS_DATA_NONE ? "no data" : gps_data() == GPS_DATA_BAD ? "wrong baud?"
                                            : g.fix ? "fix" : g.time_valid ? "time, no fix" : "waiting");
         }
         break;
@@ -625,6 +1090,31 @@ static void menu_value(app_t *a, int i, char *out)
     case MI_INFO: snprintf(out, 64, "%.20s", a->cfg.js8_info[0] ? a->cfg.js8_info : "(none)"); break;
     case MI_STATUS: snprintf(out, 64, "%.20s", a->cfg.js8_status[0] ? a->cfg.js8_status : "(none)"); break;
     case MI_WRX: strcpy(out, a->cfg.wspr_rx ? "ON" : "off"); break;
+    case MI_BBANDS:
+        if (a->cfg.bcn_scan) {
+            unsigned bb = app_bcn_bands(a);
+            int n = snprintf(out, 64, "scan"), first = 1;
+            for (int k = 0; k < BCN_NBANDS; ++k)
+                if (bb & (1u << k)) { n += snprintf(out + n, 64 - n, "%s%.*s", first ? " " : "/", (int)strlen(bt[BCN_BAND0 + k].name) - 1, bt[BCN_BAND0 + k].name); first = 0; }
+            snprintf(out + n, 64 - n, " m");
+        } else snprintf(out, 64, "hold %s", bt[a->band].name);
+        break;
+    case MI_BDWELL: snprintf(out, 64, "%d min%s", a->cfg.bcn_dwell, a->cfg.bcn_dwell == 3 ? " (1 cycle)" : ""); break;
+    case MI_BRMODE:
+        if (!a->cfg.bcn_cw) strcpy(out, "USB-D");
+        else if (a->rig_ok && !a->bcn_in_cw) strcpy(out, "CW (radio: USB-D)");
+        else strcpy(out, "CW, narrow");
+        break;
+    case MI_BPITCH:
+        if (a->bcn_in_cw && fabsf(a->bcn_cw_pitch - a->cfg.bcn_pitch) > 1) snprintf(out, 64, "%d Hz (radio %.0f)", a->cfg.bcn_pitch, a->bcn_cw_pitch);
+        else snprintf(out, 64, "%d Hz", a->cfg.bcn_pitch);
+        break;
+    case MI_BSNR: snprintf(out, 64, "SNR >= %d dB", a->cfg.bcn_min_snr); break;
+    case MI_BCLOCK: snprintf(out, 64, "%s%s", clk_source() == CLK_GPS ? "GPS" : "system", clk_locked() ? " (locked)" : clk_source() == CLK_GPS ? " (not locked)" : ""); break;
+    case MI_BLINES: strcpy(out, a->cfg.bcn_lines ? "ON" : "off"); break;
+    case MI_BLOG: strcpy(out, a->cfg.bcn_log ? "beacons.csv" : "off"); break;
+    case MI_BCLEAR: strcpy(out, "ENTER"); break;
+    case MI_BTX: strcpy(out, "never (RX only)"); break;
     default: out[0] = 0;
     }
 }
@@ -637,6 +1127,8 @@ static const char *k_menu_names[MI_COUNT] = {
     [MI_APRS] = "APRS (via JS8)", [MI_APOS] = "  Send position", [MI_AMSG] = "  Message a station",
     [MI_ASMS] = "  Text a phone (SMS)", [MI_AMAIL] = "  Email",
     [MI_WRX] = "WSPR receive", [MI_WPWR] = "WSPR power", [MI_WPCT] = "WSPR TX %",
+    [MI_BBANDS] = "Beacon bands", [MI_BDWELL] = "  Time per band", [MI_BRMODE] = "Radio mode", [MI_BPITCH] = "Listen pitch", [MI_BSNR] = "Heard when",
+    [MI_BCLOCK] = "  Clock", [MI_BLINES] = "Map lines", [MI_BLOG] = "Log heard", [MI_BCLEAR] = "Clear results", [MI_BTX] = "  Transmit",
     [MI_BAND] = "Band", [MI_QSY] = "Auto frequency", [MI_CALL] = "Callsign", [MI_GRID] = "Grid",
     [MI_RADIO] = "Radio", [MI_PORT] = "CAT port", [MI_BAUD] = "  CAT baud", [MI_AIN] = "Audio in", [MI_AINLVL] = "  In level", [MI_AINMETER] = "  In signal", [MI_AOUT] = "Audio out", [MI_AOUTLVL] = "  Out level", [MI_ARESCAN] = "Rescan audio",
     [MI_TXL] = "TX audio level", [MI_GPS] = "GPS port", [MI_GPSBAUD] = "  GPS baud", [MI_AGRID] = "Grid from GPS", [MI_PSK] = "Spots to PSKReporter", [MI_TUNE] = "Tune 10 s",
@@ -683,7 +1175,9 @@ static void render_menu(app_t *a, surface_t *s, int sc_large)
     int rows[MI_COUNT], nrows = 0, selrow = 0;
     for (int i = 0; i < MI_COUNT; ++i)
         if (menu_visible(a, i)) { if (i == a->menu_sel) selrow = nrows; rows[nrows++] = i; }
-    int first = selrow - vis + 1;
+    /* keep the cursor in the middle, so the rows above and below it show too */
+    int first = selrow - vis / 2;
+    if (first > nrows - vis) first = nrows - vis;
     if (first < 0) first = 0;
     char v[64];
     for (int r = first; r < nrows && r < first + vis; ++r) {
@@ -694,9 +1188,17 @@ static void render_menu(app_t *a, surface_t *s, int sc_large)
         gfx_text(s, 8 * sc, y, k_menu_names[i], nc, sc);
         if (i == MI_AINMETER) { in_signal_bar(s, y, rowh, sc); continue; }
         menu_value(a, i, v);
+        if (i == a->menu_sel && menu_adjustable(i) && v[0]) {   /* < value >: left / right changes it */
+            char w[72];
+            snprintf(w, sizeof w, "< %s >", v);
+            snprintf(v, sizeof v, "%.63s", w);
+        }
         int vx = s->w - gfx_text_w(v, sc) - 6 * sc;
-        if (v[0]) gfx_text(s, vx, y, v, i == a->menu_sel ? C_SUN : C_CYAN, sc);
+        if (v[0]) gfx_text(s, vx, y, v, i == a->menu_sel ? C_SUN : menu_display_only(i) ? C_DIM : C_CYAN, sc);
     }
+    /* more above / below: ^ v at the end of the help line */
+    if (first > 0) gfx_text(s, s->w - 14, s->h - 10, "^", C_DIM, 1);
+    if (first + vis < nrows) gfx_text(s, s->w - 7, s->h - 10, "v", C_DIM, 1);
     const char *hint = (a->menu_sel == MI_RADIO || a->menu_sel == MI_PORT || a->menu_sel == MI_AIN || a->menu_sel == MI_AOUT)
                          ? "ENTER: choose from what's connected"
                      : a->menu_sel == MI_BAUD ? "ENTER: pick; must match the radio's CAT baud menu"
@@ -719,6 +1221,16 @@ static void render_menu(app_t *a, surface_t *s, int sc_large)
                      : (a->menu_sel >= MI_GN80 && a->menu_sel <= MI_GN20) ? "ENTER: tune here, then the VFO is yours"
                      : a->menu_sel == MI_AUTO ? "answers SNR? GRID? INFO? STATUS? HEARING? AGN? MSG"
                      : a->menu_sel == MI_HBACK ? "ACK heartbeats, max 1 per station / 15 min"
+                     : a->menu_sel == MI_MODE ? "</> FT8 FT4 JS8 WSPR BCN (beacons)"
+                     : a->menu_sel == MI_BBANDS ? "</> scan the beacon bands, or hold one"
+                     : a->menu_sel == MI_BDWELL ? "</> 3 min = every beacon heard once per band"
+                     : a->menu_sel == MI_BRMODE ? (a->cfg.bcn_cw && a->rig_ok && !a->bcn_in_cw ? "the radio refused CW: listening in USB-D"
+                                                                                            : "</> CW: narrow filter in the radio; or USB-D")
+                     : a->menu_sel == MI_BPITCH ? "</> the CW tone (in CW mode: if the radio allows)"
+                     : a->menu_sel == MI_BSNR ? "</> dB over the noise, narrow CW filter"
+                     : a->menu_sel == MI_BLINES ? "</> lines from you to each beacon heard"
+                     : a->menu_sel == MI_BLOG ? "</> every slot to ~/qso-zero/beacons.csv"
+                     : a->menu_sel == MI_BCLEAR ? "ENTER: forget what was heard (map + table)"
                                                                           : "</> change  ENTER select";
     gfx_text(s, 4, s->h - 10, hint, C_FAINT, 1);
 }
@@ -738,7 +1250,9 @@ static void render_tools(app_t *a, surface_t *s, int big)
     snprintf(b, sizeof b, "source %s  %s  offset %+.3f s", clk_source() == CLK_GPS ? "GPS" : "system",
              clk_locked() ? "LOCKED" : "unlocked", clk_offset());
     gfx_text(s, 4, y, b, clk_locked() ? C_MINT : C_ORANGE, 1); y += 10;
-    snprintf(b, sizeof b, "fix %s  sats %d  %.4f %.4f  %s", g.fix ? "yes" : "no", g.sats, g.lat, g.lon, g.grid[0] ? g.grid : "------");
+    if (a->gps_ok && gps_data() != GPS_DATA_OK)
+        snprintf(b, sizeof b, "GPS: %s", gps_data() == GPS_DATA_NONE ? "no data from the port" : "unreadable data, check GPS baud");
+    else snprintf(b, sizeof b, "fix %s  sats %d  %.4f %.4f  %s", g.fix ? "yes" : "no", g.sats, g.lat, g.lon, g.grid[0] ? g.grid : "------");
     gfx_text(s, 4, y, b, C_TEXT, 1); y += 12;
     gfx_text(s, 4, y, "RADIO", C_MAGENTA, sc); y += lh;
     snprintf(b, sizeof b, "%s  hamlib %d  %s", a->radio->name, a->radio->hamlib_model, a->rig_ok ? "online" : rig_error());
@@ -823,7 +1337,7 @@ static void render_help(app_t *a, surface_t *s)
         "KEYS (uConsole)  exit: the window's X",
         "ENTER   send / reply to selected",
         "arrows  up/down; left/right: other column",
-        "TAB     next mode (FT8 FT4 JS8 WSPR)",
+        "TAB     next mode (FT8 FT4 JS8 WSPR BCN)",
         "PgUp/PgDn  band up/down   ESC  setup/back",
         "^Q CQ   ^E JS8 heartbeat   ^X HALT TX",
         "^U tune  ^W WSPR beacon  ^T tools",
@@ -832,13 +1346,13 @@ static void render_help(app_t *a, surface_t *s)
         "KEYS (Cardputer Zero)  hold ESC: exit",
         "ENTER   send / reply to selected",
         "fn+F/X  up/down    fn+Z/C  left/right",
-        "TAB     next mode (FT8 FT4 JS8 WSPR)",
+        "TAB     next mode (FT8 FT4 JS8 WSPR BCN)",
         "fn+L/M  band up/down     ESC  setup",
         "^Q CQ   ^E JS8 heartbeat   ^X HALT TX",
         "^U tune  ^W WSPR beacon  ^T tools",
         "commands: / is on the sym layer",
 #endif
-        "/band 40  /mode js8  /sub fast  /qsy on|off",
+        "/band 40  /mode js8|bcn  /sub fast  /qsy on|off",
         "/cqonly (CQ filter)  /cqmod POTA",
         "/aprs CALL msg  /sms NUM msg  /email A msg",
         "/freq 7.074  /call K1ABC  /grid FN42",
@@ -910,7 +1424,10 @@ void ui_render(app_t *a, surface_t *s)
     case 2: render_tools(a, s, 0); break;
     case 3: render_help(a, s); break;
     case 4: render_picker(a, s, big); break;
-    default: if (big) render_large_main(a, s); else render_compact_main(a, s);
+    default:
+        if (a->mode == MODE_BCN) { if (big) render_large_bcn(a, s); else render_compact_bcn(a, s); }
+        else if (big) render_large_main(a, s);
+        else render_compact_main(a, s);
     }
     draw_notice(a, s);
     if (a->esc_t0 > 0) draw_exit_toast(a, s);
@@ -1150,7 +1667,37 @@ static void menu_change(app_t *a, int dir)
     int nb;
     band_table(&nb);
     switch (a->menu_sel) {
-    case MI_MODE: app_set_mode(a, (op_mode_t)((a->mode + MODE_COUNT + dir) % MODE_COUNT)); break;
+    case MI_MODE: app_set_mode(a, app_next_mode(a, dir)); break;
+    case MI_BBANDS: {                                  /* scan -> hold 20 -> hold 17 ... (the radio's bands) */
+        unsigned bb = app_bcn_bands(a);
+        int opts[BCN_NBANDS + 1], n = 0, cur = 0;
+        opts[n++] = -1;
+        for (int k = 0; k < BCN_NBANDS; ++k) if (bb & (1u << k)) opts[n++] = k;
+        for (int i = 1; i < n; ++i) if (!a->cfg.bcn_scan && a->band == BCN_BAND0 + opts[i]) cur = i;
+        int nx = (cur + n + dir) % n;
+        a->cfg.bcn_scan = opts[nx] < 0;
+        app_set_band(a, a->cfg.bcn_scan ? app_bcn_band_now(a, clk_now()) : BCN_BAND0 + opts[nx]);
+        break;
+    }
+    case MI_BDWELL: {
+        static const int v[] = {3, 6, 9, 15, 30};
+        int k = 0;
+        for (int i = 0; i < 5; ++i) if (v[i] == a->cfg.bcn_dwell) k = i;
+        k = k + dir < 0 ? 0 : k + dir > 4 ? 4 : k + dir;
+        a->cfg.bcn_dwell = v[k];
+        break;
+    }
+    case MI_BPITCH:
+        a->cfg.bcn_pitch = (int)fmax(400, fmin(1000, a->cfg.bcn_pitch + dir * 50));
+        app_set_band(a, a->band);                      /* retune: dial = beacon - pitch */
+        break;
+    case MI_BRMODE:
+        a->cfg.bcn_cw = !a->cfg.bcn_cw;
+        app_set_band(a, a->band);                      /* retune in the new mode */
+        break;
+    case MI_BSNR: a->cfg.bcn_min_snr = (int)fmax(0, fmin(20, a->cfg.bcn_min_snr + dir)); break;
+    case MI_BLINES: a->cfg.bcn_lines = !a->cfg.bcn_lines; break;
+    case MI_BLOG: a->cfg.bcn_log = !a->cfg.bcn_log; break;
     case MI_SUB: a->js8_sub = (a->js8_sub + 4 + dir) % 4; break;
     case MI_BAND: app_step_band(a, dir); break;
     case MI_RADIO: case MI_PORT: case MI_BAUD: case MI_GPS: case MI_GPSBAUD: case MI_AIN: case MI_AOUT: open_picker(a, a->menu_sel); break;
@@ -1206,6 +1753,7 @@ static void menu_enter(app_t *a)
     case MI_AMAIL: snprintf(a->input, sizeof a->input, "/email "); a->input_len = 7; a->screen = 0; break;
     case MI_SAVE: app_status(a, config_save(&a->cfg, config_default_path()) ? "save failed" : "settings saved"); a->screen = 0; break;
     case MI_QUIT: a->quit = 1; break;
+    case MI_BCLEAR: app_bcn_clear(a); break;
     default: menu_change(a, 1);
     }
 }
@@ -1236,8 +1784,10 @@ void ui_key(app_t *a, const keyev_t *k)
         case 'q': app_call_cq(a); return;
         case 'e': app_send_heartbeat(a); return;
         case 'r': app_reply_selected(a); return;
-        case 'n': app_step_band(a, 1); return;
-        case 'p': app_step_band(a, -1); return;
+        case 'n': case 'p':
+            if (a->mode == MODE_BCN) a->cfg.bcn_scan = 0;    /* a band chosen by hand: hold it */
+            app_step_band(a, k->ch == 'n' ? 1 : -1);
+            return;
         /* (no Ctrl + ; . , / arrows: on the Cardputer Zero those are Sym codes;
          *  its arrows are Fn + F / X / Z / C, which arrive as real arrow keys) */
         }
@@ -1298,7 +1848,7 @@ void ui_key(app_t *a, const keyev_t *k)
         break;
     case K_BKSP: if (a->input_len) a->input[--a->input_len] = 0; break;
     case K_ENTER: app_submit_input(a); break;
-    case K_TAB: app_set_mode(a, (op_mode_t)((a->mode + 1) % MODE_COUNT)); break;
+    case K_TAB: app_set_mode(a, app_next_mode(a, 1)); break;
     case K_ESC:
         if (a->input_len) { a->input_len = 0; a->input[0] = 0; }
         else if (a->sel >= 0) a->sel = -1;
@@ -1320,6 +1870,16 @@ void ui_key(app_t *a, const keyev_t *k)
         }
         break;
     case K_LEFT: case K_RIGHT:
+        if (a->mode == MODE_BCN) {                       /* BCN: the map's band */
+            unsigned bb = app_bcn_bands(a);
+            int v = bcn_view_band(a);
+            for (int n = 0; n < BCN_NBANDS && bb; ++n) {
+                v = (v + (k->key == K_RIGHT ? 1 : BCN_NBANDS - 1)) % BCN_NBANDS;
+                if (bb & (1u << v)) break;
+            }
+            a->bcn_view = v;
+            break;
+        }
         /* two columns with a decode selected: hop to the same row in the
          * other column (the nearest decode there). Otherwise: audio offset. */
         if (g_cells_ok && a->sel >= 0) {
@@ -1341,7 +1901,9 @@ void ui_key(app_t *a, const keyev_t *k)
         else a->rx_off = (int)fmin(2900, a->rx_off + step);
         a->tx_off = a->rx_off;
         break;
-    case K_PGUP: app_step_band(a, 1); break;
-    case K_PGDN: app_step_band(a, -1); break;
+    case K_PGUP: case K_PGDN:
+        if (a->mode == MODE_BCN && a->cfg.bcn_scan) { a->cfg.bcn_scan = 0; app_status(a, "BCN: holding the band (Setup > Beacon bands to scan)"); }
+        app_step_band(a, k->key == K_PGUP ? 1 : -1);
+        break;
     }
 }

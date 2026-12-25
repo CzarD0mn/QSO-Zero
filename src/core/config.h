@@ -45,6 +45,14 @@ typedef struct {
     char pskreporter_host[64];
     int  pskreporter_port;
     char pskreporter_antenna[64];   /* optional, shown on PSKReporter */
+    /* BCN: NCDXF / IARU beacon listening */
+    int  bcn_scan;           /* 1 = 20-10 m in turn, 0 = stay on the band chosen */
+    int  bcn_dwell;          /* minutes per band while scanning (multiple of 3 = whole cycles) */
+    int  bcn_cw;             /* 1 = radio in CW mode, narrow filter (USB-D if it won't); 0 = USB-D */
+    int  bcn_pitch;          /* CW pitch in Hz: in USB-D the radio is tuned this far below the beacon */
+    int  bcn_min_snr;        /* dB over the noise in the narrow CW filter for a dash to count */
+    int  bcn_lines;          /* map: lines from you to each beacon heard */
+    int  bcn_log;            /* write each slot to ~/qso-zero/beacons.csv */
 } config_t;
 
 void config_defaults(config_t *c);

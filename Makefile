@@ -29,7 +29,7 @@ FT8_SRC := third_party/ft8/constants.c third_party/ft8/crc.c third_party/ft8/dec
 FFT_SRC := third_party/fft/kiss_fft.c third_party/fft/kiss_fftr.c
 WSPRD_SRC := third_party/wsprd/wsprd.c third_party/wsprd/fano.c third_party/wsprd/nhash.c \
            third_party/wsprd/tab.c third_party/wsprd/wsprd_utils.c third_party/wsprd/wsprsim_utils.c
-DSP_SRC := src/dsp/js8.c src/dsp/js8_varicode.c src/dsp/ft8w.c src/dsp/wspr.c src/dsp/wsprrx.c
+DSP_SRC := src/dsp/beacon.c src/dsp/cwdec.c src/dsp/js8.c src/dsp/js8_varicode.c src/dsp/ft8w.c src/dsp/wspr.c src/dsp/wsprrx.c
 CORE_SRC:= $(DSP_SRC) $(FT8_SRC) $(FFT_SRC) $(WSPRD_SRC)
 
 APP_SRC := src/main.c src/core/app.c src/core/devices.c src/core/battery.c src/core/log.c src/core/bench.c src/core/config.c src/core/clock.c src/core/scheduler.c src/core/js8auto.c \
@@ -44,7 +44,7 @@ ifeq ($(PLATFORM),uconsole)
   CFLAGS  += -DQSOZERO_UCONSOLE
 endif
 
-VERSION ?= 0.2.11
+VERSION ?= 0.3.0
 CFLAGS  += -DQSOZERO_VERSION=\"$(VERSION)\"
 # 32-bit ARM: 64-bit inode numbers/offsets, or readdir() fails with EOVERFLOW
 CFLAGS  += -D_FILE_OFFSET_BITS=64
@@ -66,7 +66,7 @@ $(BUILD)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
 
-TESTS := $(BUILD)/test_js8 $(BUILD)/test_ft8 $(BUILD)/test_wspr $(BUILD)/test_wsprrx $(BUILD)/test_varicode $(BUILD)/test_engine $(BUILD)/test_uplink $(BUILD)/test_input $(BUILD)/test_qsy $(BUILD)/test_devices $(BUILD)/test_modes $(BUILD)/test_battery $(BUILD)/test_mixer $(BUILD)/test_log $(BUILD)/test_logbook $(BUILD)/test_pskreporter $(BUILD)/test_sdlwin $(BUILD)/test_gps
+TESTS := $(BUILD)/test_beacon $(BUILD)/test_js8 $(BUILD)/test_ft8 $(BUILD)/test_wspr $(BUILD)/test_wsprrx $(BUILD)/test_varicode $(BUILD)/test_engine $(BUILD)/test_uplink $(BUILD)/test_input $(BUILD)/test_qsy $(BUILD)/test_devices $(BUILD)/test_modes $(BUILD)/test_battery $(BUILD)/test_mixer $(BUILD)/test_log $(BUILD)/test_logbook $(BUILD)/test_pskreporter $(BUILD)/test_sdlwin $(BUILD)/test_gps
 ENGINE_OBJ := $(filter-out $(BUILD)/src/main.o $(BUILD)/src/ui/fb.o $(BUILD)/src/ui/input.o,$(APP_OBJ))
 $(BUILD)/test_input: tests/test_input.c $(BUILD)/src/ui/input.o
 	$(CC) $(CFLAGS) -o $@ $^ $(LDLIBS)

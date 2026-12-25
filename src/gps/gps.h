@@ -27,6 +27,21 @@ const char *gps_error(void);          /* why the last gps_start failed (busy, pe
 int  gps_gpsd_devices(char paths[][64], char drivers[][32], int max);
 void gps_get(gps_state_t *out);
 
+/* What the port is giving. A receiver sends something every second even with
+ * no satellites in view, so silence means no power, no receiver or the wrong
+ * port, not a poor view of the sky. Judged over gps_quiet_s seconds. */
+typedef enum { GPS_DATA_OK, GPS_DATA_NONE, GPS_DATA_BAD } gps_data_t;   /* BAD: bytes, but no NMEA: wrong baud? */
+gps_data_t gps_data(void);
+extern double gps_quiet_s;            /* 15; shorter in tests */
+
+/* The Cardputer's cap (LoRa / GPS) runs from a 5 V output that is off after
+ * boot until a program switches it on. gps_start does, when its port is the
+ * cap's, and again if the GPS falls silent because another program switched
+ * it off. It is never switched off here: something else may be using the cap.
+ * sw: the switch's sysfs file. 1 = switched on, 0 = was on already, -1 = no
+ * such switch, -2 = not allowed to. */
+int  gps_power_on(const char *sw);
+
 /* Exposed for tests: feed one NMEA line with its burst-start timestamp. */
 void gps_feed_line(const char *line, double mono_burst_start);
 void latlon_to_grid(double lat, double lon, char out[7]);

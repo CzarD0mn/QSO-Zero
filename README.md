@@ -17,6 +17,7 @@ A pocket FT8 / FT4 / JS8 / WSPR station for the **M5Stack Cardputer Zero** and t
 * **Spots:** FT8, FT4, JS8 and WSPR stations you hear go to PSKReporter every 5 minutes while you're online; nothing is saved up while offline (JS8 on GHOSTNET is never reported). Turn it off in Setup.
 * **JS8:** a native port of JS8Call that works with JS8Call stations. All four speeds, heartbeats, directed messages, free text, optional automatic replies, GHOSTNET and APRS messaging.
 * **WSPR:** beacon to see how far you're heard, and decode other beacons with distance to each one. Spots upload to wsprnet and PSKReporter when you're online.
+* **BCN (beacons):** listen to the 18 NCDXF / IARU CW beacons on 20–10 m and see how far you can hear, on a world map for each band. It's receive only, and offers only the bands your radio covers.
 * **Rig control:** puts the radio on the right frequency and in USB-Digital mode, and keys PTT over CAT.
 * **GPS time and grid** from the LoRa/GPS Cap, so it works with no internet.
 * **HDMI:** switches to a large layout when a monitor is plugged in.
@@ -118,7 +119,7 @@ Every push to `main` also publishes test packages on the [`packages` branch](../
 First-time setup is covered step by step in [Operations.md](Operations.md#first-time-setup). In short: QSO-Zero opens in Setup, on the **Radio** line; set **Radio**, **Callsign** and **Grid**, choose **Save settings**, and press **esc** for the main screen.
 
 1. **Set the receive level.** In Setup, select **In level** and use ← / → until the **In signal** bar sits between the two white marks (50–70%).
-2. **See how far you're heard.** QSO-Zero starts in WSPR on 20 m. **ctrl+W** turns the beacon on, and the spots appear on wsprnet.
+2. **See how far you're heard.** QSO-Zero starts in WSPR on 20 m the first time (after that, in the mode and band you used last). **ctrl+W** turns the beacon on, and the spots appear on wsprnet.
 3. **Make an FT8 contact.** Press **Tab** to get to FT8. Select a station's CQ with ↑ / ↓ and press **Enter**. QSO-Zero calls them and finishes the QSO on its own. **ctrl+Q** calls CQ yourself instead.
 4. **Stop transmitting** at any time with **ctrl+X**.
 5. **Chat on JS8.** Press Tab until JS8, then type a message such as `W1AW HELLO FROM THE PARK` and press Enter.
@@ -130,7 +131,7 @@ First-time setup is covered step by step in [Operations.md](Operations.md#first-
 | fn+F / fn+X (↑ ↓) | select a decode; move in Setup |
 | fn+Z / fn+C (← →) | move the audio offset 10 Hz (with shift: 100 Hz); change a Setup value |
 | Enter | send what you typed, or reply to the selected decode |
-| Tab | next mode: FT8 → FT4 → JS8 → WSPR |
+| Tab | next mode: FT8 → FT4 → JS8 → WSPR → BCN |
 | fn+L / fn+M | band up / down |
 | ctrl+Q | call CQ (FT8, FT4, JS8) |
 | ctrl+W | WSPR beacon on / off |

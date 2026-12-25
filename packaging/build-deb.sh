@@ -15,6 +15,7 @@ install -D -m 755 packaging/qso-zero-setup     "$STAGE/usr/bin/qso-zero-setup"
 install -D -m 644 data/js8.jsc                 "$STAGE/usr/share/qso-zero/js8.jsc"
 install -D -m 644 dist/qso-zero.conf.example   "$STAGE/usr/share/qso-zero/qso-zero.conf.example"
 install -D -m 644 dist/qso-zero@.service       "$STAGE/usr/lib/systemd/system/qso-zero@.service"
+install -D -m 644 packaging/qso-zero.tmpfiles  "$STAGE/usr/lib/tmpfiles.d/qso-zero.conf"
 # CardputerZero launcher (APPLaunch): menu entry + icons
 install -D -m 644 packaging/qso-zero.desktop   "$STAGE/usr/share/APPLaunch/applications/qso-zero.desktop"
 for i in qso-zero.png qso-zero_100.png qso-zero_80.png; do

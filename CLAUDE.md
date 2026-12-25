@@ -11,6 +11,11 @@
   2900 → 2800 → 2700 → 2400 Hz → radio default.
 - Only use plain `"USB"` as `data_mode` for a radio known to misbehave when
   asked for PKTUSB, and say why in a comment.
+- Exception: **BCN** (the NCDXF beacons) is CW, not a digital mode. With
+  Setup > Radio mode = CW (the default) it puts the radio in Hamlib `CW` with
+  a narrow filter (500 Hz, else 600 / 400 / default), dial on the beacon
+  frequency; a radio that refuses CW gets the USB-D rule above, dial a pitch
+  below the beacon (`set_cw_mode()` / `do_qsy()` in `src/core/app.c`).
 - New radios also need: CAT serial hint (`@ifNN` if CAT isn't the first USB
   interface), sound-card hint, band coverage, and a test case in
   `tests/test_devices.c` using the real `/dev/serial/by-id` and

@@ -114,6 +114,40 @@ int main(void)
     CHECK(!g.fix && !g.time_valid, "GPS off (port changed): no stale fix left behind");
     CHECK(gps_start("/dev/nonexistent-gps", 9600, 50) != 0 && strstr(gps_error(), "not there"),
           "a port that isn't there is reported, with the reason: \"%s\"", gps_error());
+
+    printf("[1b] silent or unreadable GPS, and the cap's power switch\n");
+    {
+        gps_quiet_s = 1;
+        struct timespec w = {1, 300000000};
+        CHECK(gps_start(slave, 9600, 50) == 0 && gps_data() == GPS_DATA_OK, "just opened: no complaint yet");
+        nanosleep(&w, NULL);
+        CHECK(gps_data() == GPS_DATA_NONE, "nothing from the port: no data");
+        for (int i = 0; i < 4; ++i) { if (write(m, "\xf8\x80\x78junk\n", 8) < 0) break; nanosleep(&(struct timespec){0, 400000000}, NULL); }
+        CHECK(gps_data() == GPS_DATA_BAD, "bytes that aren't NMEA: unreadable (wrong baud)");
+        char l[160];
+        rmc(time(NULL) + 3600, l, sizeof l);
+        if (write(m, l, strlen(l)) < 0) ++fails;
+        nanosleep(&(struct timespec){0, 300000000}, NULL);
+        gps_get(&g);
+        CHECK(gps_data() == GPS_DATA_OK && g.fix, "a good sentence: data, and a fix");
+        nanosleep(&w, NULL); nanosleep(&(struct timespec){0, 400000000}, NULL);
+        gps_get(&g);
+        CHECK(gps_data() == GPS_DATA_NONE && !g.fix, "silent again: no data, and the old fix dropped");
+        gps_stop();
+        CHECK(gps_data() == GPS_DATA_OK, "GPS off: no complaint");
+        gps_quiet_s = 15;
+
+        char sw[] = "/tmp/qso-gps-swXXXXXX", b[8] = "";
+        int fd = mkstemp(sw);
+        if (fd >= 0 && write(fd, "0\n", 2) == 2) {
+            CHECK(gps_power_on(sw) == 1 && pread(fd, b, 1, 0) == 1 && b[0] == '1', "cap's power off: switched on");
+            CHECK(gps_power_on(sw) == 0, "on already: left alone");
+            if (pwrite(fd, "255", 3, 0) == 3) CHECK(gps_power_on(sw) == 0 && pread(fd, b, 3, 0) == 3 && !strncmp(b, "255", 3), "on, read as 255: left alone");
+            close(fd);
+            unlink(sw);
+        }
+        CHECK(gps_power_on("/nonexistent/brightness") == -1, "no such switch: says so");
+    }
     close(m);
 
     printf("[2] shared through gpsd (Meshtastic, Pat ... keep the GPS too)\n");

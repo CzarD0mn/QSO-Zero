@@ -11,6 +11,7 @@ This guide covers setting QSO-Zero up the first time, how commands work, and wha
 * [FT8 and FT4](#ft8-and-ft4)
 * [JS8](#js8)
 * [WSPR](#wspr)
+* [BCN: listening to the beacons](#bcn-listening-to-the-beacons)
 * [Radio, frequencies and audio](#radio-frequencies-and-audio)
 * [Spots to PSKReporter](#spots-to-pskreporter)
 * [Uploading the log to QRZ and Wavelog](#uploading-the-log-to-qrz-and-wavelog)
@@ -27,7 +28,7 @@ Install the package with `sudo apt update` followed by `sudo apt install ./qso-z
 
 ```sh
 qso-zero-setup            # asks for your callsign and radio, writes ~/.config/qso-zero.conf,
-                          # and adds you to the dialout, audio, video and input groups
+                          # and adds you to the dialout, audio, video, input and gpio groups
 sudo reboot               # the new groups take effect after a reboot (or log out and back in)
 qso-zero-setup --check    # optional: shows what QSO-Zero will find (screen, keyboard, ports, sound cards)
 ```
@@ -58,9 +59,9 @@ In Setup, move with ↑ / ↓ (fn+F / fn+X) and change values with ← / → (fn
 | 7 | **Out level** and **TX audio level** | Start around 50% and adjust so the radio's ALC barely moves when you transmit. **Tune 10 s** sends a carrier you can check with. |
 | 8 | **Save settings** | Writes everything to `~/.config/qso-zero.conf`. |
 
-Press **esc** to go back to the main screen. QSO-Zero starts in **WSPR on 20 m**, which is a good first check: press **ctrl+W** to start beaconing and look yourself up on wsprnet.org after a few minutes.
+Press **esc** to go back to the main screen. The first time, QSO-Zero starts in **WSPR on 20 m**, which is a good first check: press **ctrl+W** to start beaconing and look yourself up on wsprnet.org after a few minutes.
 
-**GPS (optional).** With the LoRa/GPS Cap fitted, QSO-Zero reads time and position from `/dev/serial0`. The clock chip in the header turns from orange **SYS** (system clock) to green **GPS** when locked. If the UART isn't enabled on your image, enable it and disable the serial console. Without GPS, the system clock is used. It needs to be within about a second of true time, so keep the Zero on the internet now and then or use GPS.
+**GPS (optional).** With the LoRa/GPS Cap fitted, QSO-Zero reads time and position from `/dev/serial0`. The clock chip in the header turns from orange **SYS** (system clock) to green **GPS** when locked. The Cap's power is off after every boot; QSO-Zero switches it on when the GPS port is the Cap's, and leaves it on when you exit. The first fix can take several minutes and needs a view of the sky. If nothing at all arrives from the GPS, QSO-Zero says **no data** (Setup › GPS port, and Tools); **wrong baud?** means something arrives that isn't GPS data. If the UART isn't enabled on your image, enable it and disable the serial console. Without GPS, the system clock is used. It needs to be within about a second of true time, so keep the Zero on the internet now and then or use GPS.
 
 ---
 
@@ -89,7 +90,7 @@ On the Cardputer Zero's keyboard, **fn**, **sym** and **shift** can be held, tap
 | Backspace | delete a character |
 | fn+F / fn+X (↑ ↓) | select a decode. ↓ past the newest line goes back to live |
 | fn+Z / fn+C (← →) | move the RX/TX audio offset by 10 Hz (hold shift: 100 Hz) |
-| Tab | next mode: FT8 → FT4 → JS8 → WSPR. The decode list starts fresh |
+| Tab | next mode: FT8 → FT4 → JS8 → WSPR → BCN. The decode list starts fresh. BCN is skipped on a radio without 20–10 m |
 | fn+L / fn+M (PgUp / PgDn), or ctrl+N / ctrl+P | band up / down (bands the radio can't do are skipped) |
 | esc | clear the input line. Pressed again, it clears the selection, then opens Setup. **Hold 1 s: exit** |
 | fn+1 (F1) | help screen |
@@ -328,6 +329,49 @@ WSPR is a beacon mode: you send your callsign, grid and power every few minutes,
 
 ---
 
+## BCN: listening to the beacons
+
+The NCDXF / IARU International Beacon Project runs 18 CW beacons around the world. They take turns on **14.100, 18.110, 21.150, 24.930 and 28.200 MHz**: each sends for 10 seconds, then moves up a band, so all 18 come round every 3 minutes. Each one sends its callsign, then four long dashes, a second apart, at **100 W, 10 W, 1 W and 100 mW**. The more dashes you hear, the better the path. BCN mode listens to them and shows which ones you can hear, and how far away they are.
+
+It is **receive only**: nothing is ever transmitted, so Audio out, Out level, TX audio level and Tune aren't in Setup in this mode.
+
+* **The screen:** a short waterfall around the listening pitch, with the 10-second slot under it. Beside it: the beacon sending now (callsign, where it is, distance and grid), the dashes heard in the last slot, its SNR, and the next beacon. Under it: band tabs and a world map. Each beacon is coloured by the weakest dash heard: **orange** 100 W only, **yellow** down to 10 W, **cyan** 1 W, **mint** 100 mW, an empty square for not heard. The beacon sending now has a pink ring, you're the pink cross. Results fade after half an hour or so, as the band changes. On HDMI and the uConsole a table beside the map shows every beacon on every band.
+* **Bands:** only the beacon bands your radio covers. The QMX 80–20 m version gets 20 m only, the 60–15 m version 20, 17 and 15 m, and the 20–10 m version all five.
+* **← / →** change the band on the map. **PgUp / PgDn** (fn+L / fn+M) pick a band to stay on.
+* **The radio** is put in its **CW mode** with a narrow filter (500 Hz where it has one), tuned to the beacon frequency itself. The narrow filter keeps strong signals nearby from pulling the radio's AGC down. The tone is the radio's CW pitch: QSO-Zero sets it to the Listen pitch where the radio allows that over CAT, and looks for the tone within 150 Hz either way. A radio that won't go into CW over CAT gets USB-D instead, tuned the Listen pitch below the beacon (14.0993 MHz for 14.100 with 700 Hz). The header shows **CW** or **USB**. If you tune a little off, BCN still finds the tone.
+* **The callsign is read from the audio** by QSO-Zero's own CW decoder, as well as worked out from the clock. When it's read, it shows in green (and as "CW read" on the large screen). If the call read is a different beacon from the one the clock expects, the result goes to the beacon actually heard, and the status line tells you to check the clock.
+* **Heard or not** is decided by the callsign: the keying in the slot has to follow the Morse of the beacon scheduled in it, better than that of the other 17 (or a very close second, with a strong dash right when it's due: fading can spoil a letter). A callsign that is barely there counts too if the dash after it is strong, on time and the right length. It also has to start on time: more than 0.3 s late, only a clear one counts, so another station's Morse isn't taken for a beacon. Keep the clock right (GPS or network time). So a beacon still counts when its dashes fade (the callsign is sent at 100 W, so it shows as 100 W), and another station's long tones don't. The dashes are then measured at the times this beacon sends them.
+* **Timing:** which beacon is sending comes from the clock, and its callsign is looked for at the start of its slot, so the clock has to be right to within half a second. GPS, or a system clock set from the internet, is fine.
+
+| Setup row | What it does |
+|---|---|
+| Beacon bands | **scan** your radio's beacon bands in turn, or **hold** one band |
+| Time per band | while scanning: 3 minutes (one full cycle: every beacon once), 6, 9, 15 or 30 |
+| Radio mode | **CW, narrow** (the default) or **USB-D**. Shows "CW (radio: USB-D)" if the radio refused CW |
+| Listen pitch | the CW tone, 400–1000 Hz (700 by default). In CW mode it's set in the radio if CAT allows; the radio's own pitch is shown in brackets when it differs |
+| Heard when | how far above the noise (in a narrow CW filter) a dash must be to count: 3 dB by default. A beacon whose callsign is recognised counts as heard (100 W) even if no dash reaches this |
+| Clock | the time source, shown for reference |
+| Map lines | lines from you to each beacon heard |
+| Log heard | each 10-second slot to `~/qso-zero/beacons.csv`: time, band, beacon, distance, dashes heard, the SNR of each, the radio's mode, the callsign as read, and whether it was really that beacon (see [Beacon recordings](#beacon-recordings)). Also keeps the recordings |
+| Clear results | start the map and table over |
+
+`/mode bcn` switches to BCN from the input line.
+
+### Beacon recordings
+
+With **Log heard** on, BCN keeps the audio of every slot that had something in it, sorted by comparing it with what the scheduled beacon sends (its callsign, and when its first dash is due):
+
+| Folder in `~/qso-zero/bcn-audio/` | What's in it |
+|---|---|
+| `beacon/` | heard: the keying is its callsign |
+| `partial/` | maybe: a dash or a trace of the callsign in the right place, but too weak or faded to be sure. Shown as not heard |
+| `faint/` | nothing found, but the keying followed the callsign a little. Shown as not heard |
+| `false/` | long tones that aren't this beacon's: another station or interference. Shown as not heard |
+
+Files are named by date, time (UTC), band and callsign, 247 kB each. Each day (UTC) keeps up to 150 beacon, 100 partial, 25 faint and 50 false recordings (80 MB if all are reached; a good day on the bands can reach the beacon and partial limits in a few hours, after which only `beacons.csv` keeps growing), and stops when less than 500 MB is free. They are only kept while QSO-Zero runs, so they never pile up: QSO-Zero removes them when it closes, and again when it starts (in case it was switched off without closing). Copy any you want to keep before closing it. `beacons.csv` is never removed, and nothing is uploaded. The same result is in `beacons.csv` for every slot, in the columns after the callsign read.
+
+---
+
 ## Radio, frequencies and audio
 
 ### Automatic frequency
@@ -387,6 +431,8 @@ Setup has pickers for **Radio**, **CAT port**, **CAT baud**, **Audio in** and **
 | **TX audio level** | QSO-Zero's own drive, on top of Out level. Adjust so the radio's ALC barely moves |
 
 Some sound cards have no level controls for Linux to adjust: the QRP Labs QMX, for example. In level and Out level then show **n/a**; set the levels in the radio's own menu, and use the **In signal** bar and **TX audio level** as usual.
+
+If **In level** is already at its top and the **In signal** bar still sits low, the radio's own audio output is too quiet: turn up its line-out (or USB audio) level in the radio's menu. On the uConsole with a Xiegu X6200 through a USB sound card, the input only peaked at 5–7% until the X6200's line-out was raised; at 20–40% BCN heard as many beacons as on the Cardputer.
 
 Stereo sound cards such as the QMX's are handled automatically: QSO-Zero records both channels and uses one, and the activity log shows each channel's level when receiving starts.
 
@@ -464,7 +510,7 @@ qso-zero --logbook mark qrz       # treat every QSO now in the log as already up
 
 **Save settings** (or `/save`) writes `~/.config/qso-zero.conf`. That covers your callsign, grid, radio, ports and sound cards, levels, CQ modifier, CQ-only filter, WSPR power and TX %, JS8 auto-reply settings, GHOSTNET and Auto frequency. Changes you don't save last until you exit.
 
-Every start opens in **WSPR on 20 m**. The settings file is plain text and has comments, so you can also edit it by hand while QSO-Zero isn't running.
+QSO-Zero starts in the mode and on the band you used last (kept in `~/.config/qso-zero.last`, whether you saved settings or not). The very first start is **WSPR on 20 m**. The settings file is plain text and has comments, so you can also edit it by hand while QSO-Zero isn't running.
 
 ---
 

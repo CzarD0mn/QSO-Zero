@@ -1,0 +1,3 @@
+# Lets QSO-Zero (group gpio) switch on the 5 V output that powers the LoRa / GPS
+# cap, without running as root. It is off after every boot.
+z /sys/class/leds/ext_5v_out/brightness 0664 root gpio - -

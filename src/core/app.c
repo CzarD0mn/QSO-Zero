@@ -1,8 +1,10 @@
 /* QSO-Zero - engine: audio ring, waterfall, decode and transmit threads. */
 #include "app.h"
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <errno.h>
 #include <ctype.h>
+#include <dirent.h>
 #include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -77,12 +79,23 @@ int64_t ghostnet_freq(int band)
 
 static int in_ghostnet(const app_t *a) { return a->mode == MODE_JS8 && a->cfg.ghostnet; }
 
+/* BCN in CW mode: the dial is on the beacon itself. A radio that refused CW
+ * (remembered until it reconnects) gets USB-D, the beacon a pitch above the dial. */
+static int g_bcn_no_cw;
+static int g_bcn_lost;                         /* checks in a row that found the radio out of CW */
+static int g_no_cwpitch;                       /* the radio's CW pitch can't be set / read over CAT */
+static int bcn_wants_cw(const app_t *a) { return a->cfg.bcn_cw && !g_bcn_no_cw; }
+
 static int64_t mode_freq(const app_t *a, int band)
 {
     const band_t *b = &k_bands[band];
     /* GHOSTNET isn't locked: nets move off frequency to dodge QRM, so use
      * wherever the operator last tuned on this band, else the net default */
     if (in_ghostnet(a) && ghostnet_freq(band)) return a->ghost_hz[band] ? a->ghost_hz[band] : ghostnet_freq(band);
+    if (a->mode == MODE_BCN) {                 /* USB-D, the beacon heard as a tone at the CW pitch */
+        int k = band - BCN_BAND0;
+        return k >= 0 && k < BCN_NBANDS ? bcn_freq(k) - (bcn_wants_cw(a) ? 0 : a->cfg.bcn_pitch) : 0;
+    }
     return a->mode == MODE_FT8 ? b->ft8 : a->mode == MODE_FT4 ? b->ft4 : a->mode == MODE_JS8 ? b->js8 : b->wspr;
 }
 
@@ -101,10 +114,18 @@ static unsigned parse_bands(const char *list)
     return m;
 }
 
+unsigned app_bcn_bands(const app_t *a)
+{
+    unsigned all = (a->band_mask >> BCN_BAND0) & ((1u << BCN_NBANDS) - 1);
+    unsigned ok = all & ~(a->band_rejected >> BCN_BAND0);
+    return ok ? ok : all;                    /* all refused: still offer them, rather than hide BCN */
+}
+
 unsigned app_bands(const app_t *a)
 {
     unsigned m = a->band_mask & ~a->band_rejected;
     if (!m) m = a->band_mask;
+    if (a->mode == MODE_BCN) return app_bcn_bands(a) << BCN_BAND0;   /* only where the beacons are, and the radio goes */
     if (in_ghostnet(a) && (m & GHOSTNET_BANDS)) m &= GHOSTNET_BANDS;   /* band keys cycle 80/40/20 */
     if (a->mode == MODE_FT4) {                                          /* no FT4 on 160 / 60 m */
         unsigned f = 0;
@@ -116,7 +137,7 @@ unsigned app_bands(const app_t *a)
 
 const char *mode_name(op_mode_t m)
 {
-    static const char *n[] = {"FT8", "FT4", "JS8", "WSPR"};
+    static const char *n[] = {"FT8", "FT4", "JS8", "WSPR", "BCN"};
     return m < MODE_COUNT ? n[m] : "?";
 }
 
@@ -125,6 +146,7 @@ double mode_period(const app_t *a)
     if (a->mode == MODE_FT8) return 15;
     if (a->mode == MODE_FT4) return 7.5;
     if (a->mode == MODE_WSPR) return WSPR_PERIOD_S;
+    if (a->mode == MODE_BCN) return BCN_SLOT_S;
     return js8_submode_info((js8_submode_t)a->js8_sub)->period_s;
 }
 
@@ -297,6 +319,42 @@ static int ring_extract(app_t *a, double t, int n, int16_t *out)
 
 static int g_hw;
 static app_t *g_app;
+
+/* The mode and band in use are kept in qso-zero.last next to the settings
+ * file (written when they change), so the next start picks up there. */
+static char g_last_path[300];
+static int g_last_mode = -1, g_last_band = -1;
+
+static void save_last(app_t *a)
+{
+    if (!g_hw || !g_last_path[0] || ((int)a->mode == g_last_mode && a->band == g_last_band)) return;
+    FILE *f = fopen(g_last_path, "w");
+    if (!f) return;
+    fprintf(f, "# QSO-Zero: the mode and band in use when it last ran; it starts there again\nmode = %s\nband = %s\n",
+            mode_name(a->mode), k_bands[a->band].name);
+    fclose(f);
+    g_last_mode = a->mode;
+    g_last_band = a->band;
+}
+
+static void load_last(const char *cfgpath, op_mode_t *mode, int *band)
+{
+    size_t n = strlen(cfgpath);
+    if (n > 5 && !strcmp(cfgpath + n - 5, ".conf")) snprintf(g_last_path, sizeof g_last_path, "%.*s.last", (int)(n - 5), cfgpath);
+    else snprintf(g_last_path, sizeof g_last_path, "%s.last", cfgpath);
+    g_last_mode = g_last_band = -1;
+    FILE *f = fopen(g_last_path, "r");
+    if (!f) return;
+    char line[128], k[32], v[32];
+    while (fgets(line, sizeof line, f)) {
+        if (sscanf(line, " %31[a-z] = %31s", k, v) != 2) continue;
+        if (!strcmp(k, "mode"))
+            for (int i = 0; i < MODE_COUNT; ++i) if (!strcasecmp(v, mode_name((op_mode_t)i))) *mode = (op_mode_t)i;
+        if (!strcmp(k, "band"))
+            for (int i = 0; i < (int)(sizeof k_bands / sizeof *k_bands); ++i) if (!strcasecmp(v, k_bands[i].name)) *band = i;
+    }
+    fclose(f);
+}
 static const char *my_call(void) { return g_app->cfg.callsign; }
 static const char *my_grid(void) { return g_app->cfg.grid; }
 static pthread_t g_dec_thr, g_tx_thr, g_misc_thr;
@@ -344,6 +402,35 @@ static void set_data_mode(app_t *a)
     } else qlog("rig", "setting USB failed: %s", rig_error());
 }
 
+/* BCN: the radio's CW mode with a narrow filter (500 Hz, else 600 / 400 /
+ * its default), which keeps strong neighbours out of the AGC. The tone is the
+ * radio's CW pitch: set to the Listen pitch where the radio allows, and read
+ * back. Returns 0 if the radio is in CW. */
+static int set_cw_mode(app_t *a)
+{
+    static const int pbw[] = {500, 600, 400, 0};
+    int rc = -1, pb = 0;
+    char got[24] = "";
+    for (int i = 0; i < 4 && rc; ++i) rc = rig_set_mode("CW", pbw[i]);
+    if (rc || rig_get_mode(got, sizeof got, &pb) || strcmp(got, "CW")) {
+        qlog("rig", "radio refused CW (%s, reads back '%s'): BCN uses USB-D", rc ? rig_error() : "set ok", got);
+        g_bcn_no_cw = 1;
+        a->bcn_in_cw = 0;
+        return -1;
+    }
+    float p = 0;
+    int have = 0;
+    if (!g_no_cwpitch) {                                 /* not every radio lets CAT set / read it */
+        rig_set_level("CWPITCH", (float)a->cfg.bcn_pitch);
+        have = rig_get_level("CWPITCH", &p) == 0 && p >= 300 && p <= 1200;
+        if (!have) g_no_cwpitch = 1;                     /* the X6200 doesn't answer: don't wait on it each band */
+    }
+    a->bcn_cw_pitch = have ? p : (float)a->cfg.bcn_pitch;
+    if (!a->bcn_in_cw) qlog("rig", "BCN: CW mode, filter %d Hz, pitch %.0f Hz%s", pb, a->bcn_cw_pitch, have ? "" : " (not read back: the Listen pitch)");
+    a->bcn_in_cw = 1;
+    return 0;
+}
+
 /* Tune the radio and confirm it took the frequency. Returns 0 on success. */
 static int do_qsy(app_t *a, int band, int64_t hz)
 {
@@ -351,19 +438,42 @@ static int do_qsy(app_t *a, int band, int64_t hz)
     fmt_mhz(hz, f);
     if (!(g_hw && a->rig_ok)) { a->dial_hz = hz; return 0; }
     double t0 = clk_mono();
-    int rc = rig_set_freq(hz);
-    int64_t back = rc ? -1 : rig_get_freq();
+    /* A radio changing band can be slow to answer, or still report the old
+     * frequency for a moment: ask again a few times before giving up. */
+    int rc = -1;
+    int64_t back = -1;
+    for (int i = 0; i < 4; ++i) {
+        if (i) { struct timespec ts = {0, 300000000}; nanosleep(&ts, NULL); }
+        rc = rig_set_freq(hz);
+        back = rc ? -1 : rig_get_freq();
+        if (!rc && back > 0 && llabs(back - hz) <= 100) break;
+    }
     if (rc || back < 0 || llabs(back - hz) > 100) {
-        a->band_rejected |= 1u << band;           /* skip it from now on */
+        /* skipped for the session only if the radio answered and stayed
+         * elsewhere (a band it can't tune); no answer is not a refusal */
+        int refused = !rc && back > 0;
+        qlog("rig", "QSY %s %s MHz not confirmed: %s, reads back %.6f MHz%s", k_bands[band].name, f,
+             rc ? rig_error() : "set ok", back > 0 ? back / 1e6 : 0.0, refused ? " - band skipped" : "");
+        if (refused) a->band_rejected |= 1u << band;
         if (back > 0) a->dial_hz = back;
-        app_status(a, "%s: radio won't tune %s MHz - band skipped", k_bands[band].name, f);
+        if (refused) app_status(a, "%s: radio won't tune %s MHz - band skipped", k_bands[band].name, f);
+        else app_status(a, "%s: radio didn't answer (%s) - try again", k_bands[band].name, rig_error());
         return -1;
     }
     double t1 = clk_mono();
-    set_data_mode(a);
+    if (a->mode == MODE_BCN && bcn_wants_cw(a)) {
+        if (set_cw_mode(a)) {                    /* no CW here: USB-D, the dial a pitch below the beacon */
+            set_data_mode(a);
+            hz -= a->cfg.bcn_pitch;
+            rig_set_freq(hz);
+        }
+    } else {
+        a->bcn_in_cw = 0;
+        set_data_mode(a);
+    }
     a->dial_hz = hz;
     double t2 = clk_mono();
-    qlog("rig", "QSY %s %.6f MHz %s %s  (frequency %.0f ms, mode %.0f ms)", k_bands[band].name, hz / 1e6, mode_name(a->mode), g_rig_mode,
+    qlog("rig", "QSY %s %.6f MHz %s %s  (frequency %.0f ms, mode %.0f ms)", k_bands[band].name, hz / 1e6, mode_name(a->mode), a->mode == MODE_BCN && a->bcn_in_cw ? "CW" : g_rig_mode,
          (t1 - t0) * 1000, (t2 - t1) * 1000);
     app_status(a, "QSY %s %s MHz %s", k_bands[band].name, f, mode_name(a->mode));
     return 0;
@@ -377,7 +487,29 @@ static void clear_tx_for_qsy(app_t *a)
     pthread_mutex_unlock(&a->lock);
 }
 
+/* One band change at a time: the UI, the BCN scan and the radio poll can all
+ * ask for one, and two at once would mix up the read-backs. Recursive: a
+ * band change may lead to another (BCN mode check). */
+static pthread_mutex_t g_qsy_lock;
+static pthread_once_t g_qsy_once = PTHREAD_ONCE_INIT;
+static void qsy_lock_init(void)
+{
+    pthread_mutexattr_t at;
+    pthread_mutexattr_init(&at);
+    pthread_mutexattr_settype(&at, PTHREAD_MUTEX_RECURSIVE);
+    pthread_mutex_init(&g_qsy_lock, &at);
+    pthread_mutexattr_destroy(&at);
+}
+static void set_band(app_t *a, int band);
 void app_set_band(app_t *a, int band)
+{
+    pthread_once(&g_qsy_once, qsy_lock_init);
+    pthread_mutex_lock(&g_qsy_lock);
+    set_band(a, band);
+    pthread_mutex_unlock(&g_qsy_lock);
+}
+
+static void set_band(app_t *a, int band)
 {
     int nb;
     band_table(&nb);
@@ -385,6 +517,10 @@ void app_set_band(app_t *a, int band)
     if (a->tx_active) { app_status(a, "can't change band while transmitting"); return; }
     if (!(a->band_mask & (1u << band))) {
         app_status(a, "%s doesn't cover %s", a->radio->name, k_bands[band].name);
+        return;
+    }
+    if (a->mode == MODE_BCN && (band < BCN_BAND0 || band >= BCN_BAND0 + BCN_NBANDS)) {
+        app_status(a, "no beacons on %s (20-10 m only)", k_bands[band].name);
         return;
     }
     if (a->mode == MODE_FT4 && !k_bands[band].ft4) {
@@ -400,7 +536,41 @@ void app_set_band(app_t *a, int band)
         int b = band_from_freq(a->dial_hz);
         a->band = b >= 0 ? b : prev;
     }
+    if (a->mode == MODE_BCN) {
+        a->bcn_tuned = clk_now();
+        if (a->band >= BCN_BAND0 && a->band < BCN_BAND0 + BCN_NBANDS) a->bcn_view = a->band - BCN_BAND0;
+    }
+    save_last(a);
     a->dirty = 1;
+}
+
+/* BCN in CW: a radio may put itself back in another mode - the X6200 keeps
+ * a mode per band and restores it a moment after a band change, and right
+ * after a set rigctld can answer from its cache, so the read-back in
+ * set_cw_mode() isn't proof. Called every few seconds: if the radio isn't in
+ * CW, retune the band (CW again); if it keeps leaving CW, use USB-D with the
+ * dial a pitch below the beacon, so the beacons are still heard. */
+void app_bcn_check_mode(app_t *a)
+{
+    if (!(g_hw && a->rig_ok) || a->mode != MODE_BCN || !a->bcn_in_cw || a->tx_active) return;
+    if (clk_now() - a->bcn_tuned < 3.0) return;          /* the radio may still be settling */
+    pthread_once(&g_qsy_once, qsy_lock_init);
+    if (pthread_mutex_trylock(&g_qsy_lock)) return;      /* a band change is under way */
+    char got[24] = "";
+    if (rig_get_mode(got, sizeof got, NULL) || !strcmp(got, "CW")) {
+        if (!strcmp(got, "CW")) g_bcn_lost = 0;
+        pthread_mutex_unlock(&g_qsy_lock);
+        return;
+    }
+    a->bcn_in_cw = 0;
+    a->dirty = 1;
+    if (++g_bcn_lost >= 3) {
+        qlog("rig", "BCN: the radio keeps leaving CW (now %s): using USB-D", got);
+        g_bcn_no_cw = 1;
+        app_status(a, "BCN: radio won't stay in CW - using USB-D");
+    } else qlog("rig", "BCN: the radio went to %s - setting CW again", got);
+    app_set_band(a, a->band);
+    pthread_mutex_unlock(&g_qsy_lock);
 }
 
 void app_step_band(app_t *a, int dir)
@@ -584,13 +754,216 @@ static void clear_decodes(app_t *a)
 void app_set_mode(app_t *a, op_mode_t m)
 {
     if (a->tx_active) { app_status(a, "can't change mode while transmitting"); return; }
+    if (m == MODE_BCN && !app_bcn_bands(a)) {
+        app_status(a, "BCN: the %s has none of the beacon bands (20-10 m)", a->radio->name);
+        return;
+    }
     if (m != a->mode) clear_decodes(a);
     a->mode = m;
     if (m == MODE_WSPR) { a->tx_off = 1500; a->rx_off = 1500; }
+    if (m == MODE_BCN) {                                 /* receive only: the WSPR beacon stops too */
+        a->band_rejected &= ~(((1u << BCN_NBANDS) - 1) << BCN_BAND0);   /* beacon bands: another try */
+        a->wspr_beacon = 0;
+        a->bcn_last = -1;
+        a->band = app_bcn_band_now(a, clk_now());
+    }
     clear_tx_for_qsy(a);
-    if (a->cfg.auto_qsy || !(g_hw && a->rig_ok)) app_set_band(a, a->band);
+    /* BCN always tunes: the beacons are only on their own frequencies */
+    if (a->cfg.auto_qsy || m == MODE_BCN || !(g_hw && a->rig_ok)) app_set_band(a, a->band);
     else set_data_mode(a);                               /* VFO left alone, but still USB-D */
-    app_status(a, "%s %s", mode_name(m), m == MODE_JS8 ? js8_submode_info(a->js8_sub)->name : "");
+    save_last(a);
+    if (m == MODE_BCN) app_status(a, "BCN: NCDXF beacons, %s", a->cfg.bcn_scan ? "scanning 20-10 m" : "holding this band");
+    else app_status(a, "%s %s", mode_name(m), m == MODE_JS8 ? js8_submode_info(a->js8_sub)->name : "");
+}
+
+op_mode_t app_next_mode(const app_t *a, int dir)
+{
+    op_mode_t m = a->mode;
+    for (int i = 0; i < MODE_COUNT; ++i) {
+        m = (op_mode_t)((m + MODE_COUNT + dir) % MODE_COUNT);
+        if (m != MODE_BCN || app_bcn_bands(a)) return m;
+    }
+    return a->mode;
+}
+
+/* ---- BCN: NCDXF / IARU beacons ---- */
+
+int app_bcn_band_now(const app_t *a, double utc)
+{
+    unsigned bb = app_bcn_bands(a);
+    if (!bb) return a->band;
+    int k = a->band - BCN_BAND0;
+    if (!a->cfg.bcn_scan) {                              /* hold: this band, or the lowest beacon band there is */
+        if (k >= 0 && k < BCN_NBANDS && (bb & (1u << k))) return a->band;
+        for (k = 0; !(bb & (1u << k)); ++k) {}
+        return BCN_BAND0 + k;
+    }
+    /* scan: each band in turn for bcn_dwell minutes, counted from 00:00 UTC
+     * so the changes fall on the 3-minute cycle (every beacon heard once) */
+    int ks[BCN_NBANDS], n = 0;
+    for (k = 0; k < BCN_NBANDS; ++k) if (bb & (1u << k)) ks[n++] = k;
+    long step = (long)floor(utc / (a->cfg.bcn_dwell * 60.0));
+    return BCN_BAND0 + ks[((step % n) + n) % n];
+}
+
+void app_bcn_clear(app_t *a)
+{
+    pthread_mutex_lock(&a->lock);
+    memset(a->bcn, 0, sizeof a->bcn);
+    a->bcn_last = -1;
+    pthread_mutex_unlock(&a->lock);
+    app_status(a, "beacon results cleared");
+}
+
+/* The audio of each slot with something in it is kept, to tune the detector
+ * and the CW decoder on real signals: ~/qso-zero/bcn-audio/ beacon/ (really
+ * that beacon), partial/ (too weak or faded to be sure, including ones the
+ * screen shows as not heard), faint/ (nothing found, but the keying follows
+ * the callsign a little) and false/ (long tones, but not this beacon's).
+ * 12 kHz mono WAV, 247 kB each. Each kind has its own limit per UTC day, so
+ * a strong station nearby can't use up the room for beacons. They last until
+ * QSO-Zero closes (bcn_audio_clear). */
+#define BCN_KEEP_FREE_MB 500          /* stop when the disk has less than this left */
+#define BCN_FAINT 0.30f               /* callsign match worth keeping when nothing was found */
+static void bcn_save_audio(app_t *a, int k, int beacon, const bcn_result_t *r, const int16_t *pcm, int n, double utc)
+{
+    static const int limit[] = {[BCN_V_NONE] = 25, [BCN_V_BEACON] = 150, [BCN_V_PARTIAL] = 100, [BCN_V_FALSE] = 50};
+    static int saved[4], full;
+    static long day;
+    bcn_verdict_t v = r->verdict;
+    if (v == BCN_V_NONE && r->call_match < BCN_FAINT) return;
+    const char *kind = v == BCN_V_NONE ? "faint" : bcn_verdict_name(v);
+    if ((long)(utc / 86400) != day) { day = (long)(utc / 86400); memset(saved, 0, sizeof saved); full = 0; }
+    if (saved[v] >= limit[v] || full) return;
+    char path[240], t[32];
+    snprintf(path, sizeof path, "%s", a->cfg.log_path);
+    char *sl = strrchr(path, '/');
+    if (!sl) return;
+    time_t tt = (time_t)utc;
+    struct tm tm;
+    gmtime_r(&tt, &tm);
+    strftime(t, sizeof t, "%Y%m%d-%H%M%S", &tm);
+    snprintf(sl + 1, sizeof path - (size_t)(sl + 1 - path), "bcn-audio/%s/%s_%s_%s_%s.wav",
+             kind, t, k_bands[BCN_BAND0 + k].name, bcn_station(beacon)->call, a->bcn_in_cw ? "CW" : "USBD");
+    if (log_dir_make(path)) return;
+    char dir[240];
+    struct statvfs fs;
+    snprintf(dir, sizeof dir, "%s", path);
+    *strrchr(dir, '/') = 0;
+    if (!statvfs(dir, &fs) && (double)fs.f_bavail * fs.f_frsize < BCN_KEEP_FREE_MB * 1e6) {
+        full = 1;
+        qlog("bcn", "under %d MB free: no more beacon recordings today (UTC)", BCN_KEEP_FREE_MB);
+        return;
+    }
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    uint32_t rate = AUDIO_DSP_RATE, bytes = (uint32_t)n * 2, v32;
+    uint16_t v16;
+    fwrite("RIFF", 1, 4, f); v32 = 36 + bytes; fwrite(&v32, 4, 1, f); fwrite("WAVEfmt ", 1, 8, f);
+    v32 = 16; fwrite(&v32, 4, 1, f); v16 = 1; fwrite(&v16, 2, 1, f); fwrite(&v16, 2, 1, f);
+    fwrite(&rate, 4, 1, f); v32 = rate * 2; fwrite(&v32, 4, 1, f); v16 = 2; fwrite(&v16, 2, 1, f);
+    v16 = 16; fwrite(&v16, 2, 1, f); fwrite("data", 1, 4, f); fwrite(&bytes, 4, 1, f);
+    fwrite(pcm, 2, (size_t)n, f);
+    int bad = ferror(f);
+    if (fclose(f) || bad) { unlink(path); full = 1; qlog("bcn", "couldn't write %s: no more recordings today (UTC)", path); return; }
+    ++saved[v];
+    qlog("bcn", "audio kept (%s %d of %d): %s", kind, saved[v], limit[v], path);
+}
+
+/* The recordings are only kept while QSO-Zero runs, so they never pile up:
+ * removed when it closes, and when it starts (after a power-off or a crash).
+ * Only QSO-Zero's own files go: YYYYMMDD-HHMMSS_*.wav in its four folders,
+ * then the folders if that left them empty. beacons.csv stays. */
+static void bcn_audio_clear(app_t *a)
+{
+    static const char *kinds[] = {"beacon", "partial", "faint", "false"};
+    char base[240], dir[260], f[600];
+    snprintf(base, sizeof base, "%s", a->cfg.log_path);
+    char *sl = strrchr(base, '/');
+    if (!sl) return;
+    snprintf(sl + 1, sizeof base - (size_t)(sl + 1 - base), "bcn-audio");
+    int gone = 0;
+    for (int i = 0; i < 4; ++i) {
+        snprintf(dir, sizeof dir, "%s/%s", base, kinds[i]);
+        DIR *d = opendir(dir);
+        if (!d) continue;
+        struct dirent *e;
+        while ((e = readdir(d))) {
+            const char *n = e->d_name;
+            size_t len = strlen(n);
+            int ours = len > 20 && n[8] == '-' && n[15] == '_' && !strcmp(n + len - 4, ".wav");
+            for (int j = 0; ours && j < 15; ++j)
+                if (j != 8 && !isdigit((unsigned char)n[j])) ours = 0;
+            if (!ours) continue;
+            snprintf(f, sizeof f, "%s/%s", dir, n);
+            if (!unlink(f)) ++gone;
+        }
+        closedir(d);
+        rmdir(dir);
+    }
+    rmdir(base);
+    if (gone) qlog("bcn", "removed %d beacon recordings from %s", gone, base);
+}
+
+/* ~/qso-zero/beacons.csv (next to the ADIF log): one row per slot listened to */
+static void bcn_log_row(app_t *a, int k, int beacon, const bcn_result_t *r, double utc, int km)
+{
+    char path[200];
+    snprintf(path, sizeof path, "%s", a->cfg.log_path);
+    char *sl = strrchr(path, '/');
+    if (!sl) return;
+    snprintf(sl + 1, sizeof path - (size_t)(sl + 1 - path), "beacons.csv");
+    if (log_dir_make(path)) return;
+    struct stat st;
+    int fresh = stat(path, &st) != 0;
+    FILE *f = fopen(path, "a");
+    if (!f) return;
+    if (fresh) fprintf(f, "utc,band,mhz,beacon,grid,km,dashes,snr_100w,snr_10w,snr_1w,snr_100mw,pitch_hz,my_grid,radio_mode,cw_read,verdict,call_match,call_rank,dash_db,first_dash_s,tones,call_start_s\n");
+    char t[32];
+    time_t tt = (time_t)utc;
+    struct tm tm;
+    gmtime_r(&tt, &tm);
+    strftime(t, sizeof t, "%Y-%m-%d %H:%M:%S", &tm);
+    const bcn_station_t *b = bcn_station(beacon);
+    fprintf(f, "%s,%s,%.3f,%s,%s,%d,%d", t, k_bands[BCN_BAND0 + k].name, bcn_freq(k) / 1e6, b->call, b->grid, km, r->dashes);
+    for (int i = 0; i < 4; ++i) {
+        if (i < r->dashes) fprintf(f, ",%.0f", r->snr[i]);
+        else fprintf(f, ",");
+    }
+    fprintf(f, ",%.0f,%s,%s,%s", r->pitch, a->cfg.grid, a->bcn_in_cw ? "CW" : "USB-D", r->cw);
+    fprintf(f, ",%s,%.2f,%d,%.1f,", bcn_verdict_name(r->verdict), r->call_match, r->call_rank, r->dash_db);
+    if (r->dashes || r->tones) fprintf(f, "%.2f", r->call_end);
+    fprintf(f, ",%d,%.2f\n", r->tones, r->call_t0);
+    fclose(f);
+}
+
+void app_bcn_result(app_t *a, int k, int beacon, const bcn_result_t *r, double utc)
+{
+    if (k < 0 || k >= BCN_NBANDS || beacon < 0 || beacon >= BCN_COUNT) return;
+    /* the callsign read from the audio beats the clock: if it's exactly
+     * another beacon, that's who was heard, and the clock is a slot or so off */
+    int exact = 0, read = r->cw[0] ? bcn_match(r->cw, &exact) : -1;
+    if (read >= 0 && exact && read != beacon) {
+        int off = ((read - beacon) % BCN_COUNT + BCN_COUNT) % BCN_COUNT;
+        if (off > BCN_COUNT / 2) off -= BCN_COUNT;
+        qlog("bcn", "heard %s where the clock says %s: clock about %+d s off?", bcn_station(read)->call, bcn_station(beacon)->call, -off * 10);
+        app_status(a, "BCN: heard %s, clock says %s - check the clock (Tools)", bcn_station(read)->call, bcn_station(beacon)->call);
+        beacon = read;
+    }
+    pthread_mutex_lock(&a->lock);
+    a->bcn[k][beacon].dashes = (int8_t)r->dashes;
+    a->bcn[k][beacon].snr = (int8_t)(r->dashes ? lroundf(fmaxf(-99, fminf(99, r->snr[0]))) : 0);
+    a->bcn[k][beacon].utc = utc;
+    a->bcn_last = beacon;
+    a->bcn_last_k = k;
+    a->bcn_last_res = *r;
+    pthread_mutex_unlock(&a->lock);
+    int km = grid_distance_km(a->cfg.grid, bcn_station(beacon)->grid);
+    qlog("bcn", "%s %s %d dash%s  %+.0f %+.0f %+.0f %+.0f dB  %d km  pitch %.0f Hz  %s  CW \"%s\"  %s (call %.2f #%d, dash %+.1f dB, %d tones)", k_bands[BCN_BAND0 + k].name,
+         bcn_station(beacon)->call, r->dashes, r->dashes == 1 ? "" : "es", r->snr[0], r->snr[1], r->snr[2], r->snr[3], km, r->pitch,
+         a->bcn_in_cw ? "radio CW" : "radio USB-D", r->cw, bcn_verdict_name(r->verdict), r->call_match, r->call_rank, r->dash_db, r->tones);
+    if (g_hw && a->cfg.bcn_log) bcn_log_row(a, k, beacon, r, utc, km);
+    a->dirty = 1;
 }
 
 /* ---- hardware connections (startup and the Setup pickers) ---------- */
@@ -646,6 +1019,9 @@ static void rig_connect(app_t *a)
     a->rig_ok = 1;
     qlog("rig", "online, VFO %.6f MHz", f / 1e6);
     g_rig_mode[0] = 0;
+    g_bcn_no_cw = 0;
+    g_bcn_lost = 0;
+    g_no_cwpitch = 0;
     a->qmx_logged = 0;
     set_data_mode(a);
     a->dirty = 1;
@@ -908,6 +1284,7 @@ int app_init(app_t *a, const char *cfgpath, int hw)
     config_defaults(&a->cfg);
     config_load(&a->cfg, cfgpath);
     log_path_setup(a);
+    if (g_hw) bcn_audio_clear(a);
     a->radio = radio_find(a->cfg.radio);
     if (!a->radio) { int n; a->radio = radio_list(&n); }
     a->js8_sub = a->cfg.js8_submode;
@@ -935,11 +1312,21 @@ int app_init(app_t *a, const char *cfgpath, int hw)
         logbook_start(logbook_conf_path(), a->cfg.log_path);   /* QRZ / Wavelog, only if set up */
         pskr_start(a->cfg.pskreporter_host, a->cfg.pskreporter_port, my_call, my_grid, a->cfg.pskreporter_antenna);
     }
-    /* Start in WSPR on 20 m: in the field you spot yourself first (beacon
-     * with Ctrl+W, check wsprnet / the band) before calling anyone. With
-     * Auto frequency on, the radio is tuned to 14.0956 MHz. */
-    if (a->band_mask & (1u << 5)) a->band = 5;
-    app_set_mode(a, MODE_WSPR);
+    /* Start in the mode and on the band used last time. The very first time:
+     * WSPR on 20 m - in the field you spot yourself first (beacon with
+     * Ctrl+W, check wsprnet / the band) before calling anyone. */
+    {
+        op_mode_t m0 = MODE_WSPR;
+        int b0 = 5;
+        load_last(cfgpath, &m0, &b0);
+        if (!(a->band_mask & (1u << b0))) b0 = a->band_mask & (1u << 5) ? 5 : -1;
+        for (int i = 0; b0 < 0 && i < 11; ++i) if (a->band_mask & (1u << i)) b0 = i;   /* the radio's lowest band */
+        if (b0 >= 0) a->band = b0;
+        if (m0 == MODE_BCN && !app_bcn_bands(a)) m0 = MODE_WSPR;
+        g_last_mode = m0;                                /* no need to write it straight back */
+        g_last_band = a->band;
+        app_set_mode(a, m0);
+    }
     if (!strcmp(a->cfg.callsign, "N0CALL")) {
         app_status(a, "Welcome! Set your callsign: ESC > Callsign");
         a->status_until = clk_mono() + 60;
@@ -955,6 +1342,7 @@ int app_init(app_t *a, const char *cfgpath, int hw)
 void app_shutdown(app_t *a)
 {
     qlog("exit", "shutting down");
+    save_last(a);
     a->quit = 1;
     app_stop_threads(a);
     if (g_hw) {
@@ -964,6 +1352,7 @@ void app_shutdown(app_t *a)
         rig_close();
         audio_close();
         gps_stop();
+        bcn_audio_clear(a);
     }
     js8v_unload_jsc();
     free(a->ring);
@@ -1202,6 +1591,48 @@ static void *decode_thread(void *arg)
     while (!a->quit) {
         op_mode_t mode = a->mode;
         double P = mode_period(a);
+        if (mode == MODE_BCN) {
+            /* one beacon per 10 s slot: listen to the slot now on, then at its
+             * end change band if scanning, and look for the dashes in it */
+            double start = floor(clk_now() / BCN_SLOT_S) * BCN_SLOT_S;
+            sleep_until(a, start + BCN_SLOT_S + 0.05);
+            if (a->quit || a->mode != MODE_BCN) continue;
+            int k = a->band - BCN_BAND0;
+            int64_t dial = a->dial_hz;
+            int fresh = a->bcn_tuned <= start + 0.5;         /* not retuned during the slot */
+            int want = app_bcn_band_now(a, start + BCN_SLOT_S + 1);
+            if (want != a->band && !a->tx_active) app_set_band(a, want);
+            /* the app keeps the radio on the beacon for the next slot: tuned
+             * away, it is put back rather than asking the operator. (dial is
+             * where it was during the slot just ended: that one's analysed below) */
+            if (g_hw && !a->rig_ok) { app_status(a, "BCN: %s offline - reconnecting", a->radio->name); continue; }
+            int64_t on_hz = mode_freq(a, a->band), now_hz = a->dial_hz;
+            if (g_hw && now_hz > 0 && llabs(now_hz - on_hz) > 50 && !a->tx_active) {
+                qlog("rig", "BCN: dial %.6f MHz is off the beacon (%.6f): retuning", now_hz / 1e6, on_hz / 1e6);
+                app_set_band(a, a->band);
+            }
+            if (!fresh || k < 0 || k >= BCN_NBANDS) continue;
+            int cw = a->bcn_in_cw;
+            float pitch = cw ? a->bcn_cw_pitch : dial > 0 ? (float)(bcn_freq(k) - dial) : (float)a->cfg.bcn_pitch;
+            if (cw && dial > 0) pitch += (float)(dial - bcn_freq(k));   /* CW: tuned a little off moves the tone too */
+            if (pitch < 300 || pitch > 2600) { app_status(a, "BCN: tune near %.3f MHz to hear the beacons", (bcn_freq(k) - a->cfg.bcn_pitch) / 1e6); continue; }
+            int n = (int)((BCN_SLOT_S + 0.3) * AUDIO_DSP_RATE);   /* + 0.3 s: a clock a little behind */
+            sleep_until(a, start + BCN_SLOT_S + 0.45);
+            if (a->quit || ring_extract(a, start, n, buf) != 0) continue;
+            a->decoding = 1;
+            double t0 = clk_mono();
+            bcn_result_t r;
+            /* CW: the tone can be wherever the radio's pitch puts it */
+            bcn_detect_ex(buf, n, AUDIO_DSP_RATE, pitch, cw ? 150 : 60, (float)a->cfg.bcn_min_snr, &r);
+            int who = bcn_on_air(k, start + 1), ex = 0, read = r.cw[0] ? bcn_match(r.cw, &ex) : -1;
+            if (read >= 0 && ex) who = read;                 /* read as another beacon: clock off, judge it as that one */
+            bcn_classify(buf, n, AUDIO_DSP_RATE, who, (float)a->cfg.bcn_min_snr, &r);   /* heard or not is decided here */
+            app_bcn_result(a, k, bcn_on_air(k, start + 1), &r, start);
+            if (g_hw && a->cfg.bcn_log) bcn_save_audio(a, k, who, &r, buf, n, start);
+            a->last_decode_ms = (clk_mono() - t0) * 1000.0;
+            a->decoding = 0;
+            continue;
+        }
         if (mode == MODE_WSPR) {
             /* receive cycle: even minute .. +114 s, decode at +115 s */
             double start = floor(clk_now() / 120.0) * 120.0;
@@ -1346,6 +1777,7 @@ static void *tx_thread(void *arg)
     app_t *a = arg;
     while (!a->quit) {
         pthread_mutex_lock(&a->lock);
+        if (a->mode == MODE_BCN) a->ntxq = 0;          /* BCN is receive only */
         int have = a->ntxq > 0 && a->tx_enabled;
         txitem_t t;
         if (have) t = a->txq[0];
@@ -1431,12 +1863,23 @@ static void *misc_thread(void *arg)
 {
     app_t *a = arg;
     double last_poll = 0, last_batt = -100, last_health = 0;
+    double rig_retry_at = 0, rig_wait = 15;              /* radio offline: try again 15 s, 30 s, then every minute */
     long last_wspr_slot = -1;
     srand((unsigned)time(NULL));
     while (!a->quit) {
         struct timespec ts = {0, 250000000};
         nanosleep(&ts, NULL);
         double now = clk_now();
+        if (g_hw && a->rig_ok) { rig_retry_at = 0; rig_wait = 15; }
+        else if (g_hw && !a->rig_busy && !a->tx_active) {
+            if (rig_retry_at == 0) rig_retry_at = clk_mono() + rig_wait;
+            else if (clk_mono() >= rig_retry_at) {
+                qlog("rig", "%s offline: trying again", a->radio->name);
+                rig_retry_at = 0;
+                rig_wait = rig_wait * 2 > 60 ? 60 : rig_wait * 2;
+                rig_reconnect(a);
+            }
+        }
         if (g_hw && a->rig_ok && !a->tx_active && clk_mono() - last_poll > 2.0) {
             int64_t f = rig_get_freq();
             if (f > 0 && f != a->dial_hz) {
@@ -1454,10 +1897,14 @@ static void *misc_thread(void *arg)
                         a->band = b;
                         if (ghostnet_freq(b)) a->ghost_hz[b] = f;
                         app_status(a, "radio moved to %s", k_bands[b].name);
+                    } else if (a->mode == MODE_BCN) {     /* BCN: hold the beacon band turned to */
+                        if (b >= BCN_BAND0 && b < BCN_BAND0 + BCN_NBANDS) { a->cfg.bcn_scan = 0; app_set_band(a, b); }
+                        else app_status(a, "radio moved to %s: no beacons there", k_bands[b].name);
                     } else if (a->cfg.auto_qsy) app_set_band(a, b);
                     else { a->band = b; app_status(a, "radio moved to %s", k_bands[b].name); }
                 }
             }
+            if (a->mode == MODE_BCN) app_bcn_check_mode(a);   /* still in CW? */
             last_poll = clk_mono();
         }
         if (clk_mono() - last_batt > 30.0) { app_poll_battery(a); last_batt = clk_mono(); }
@@ -1469,12 +1916,23 @@ static void *misc_thread(void *arg)
             qlog("health", "%s %.6f MHz  rig %s  input %s %.0f Hz peak %.0f%% errors %ld restarts %ld  clock %s%s  battery %d%%",
                  mode_name(a->mode), a->dial_hz / 1e6, a->rig_ok ? "online" : "OFFLINE",
                  a->audio_ok ? "open" : "CLOSED", st.rate, audio_rx_level() * 100, st.errors, st.reopens,
-                 clk_source() == CLK_GPS ? "GPS" : "system", clk_locked() ? " locked" : "", bt->present ? bt->percent : -1);
+                 clk_source() == CLK_GPS ? "GPS" : "system", clk_locked() ? " locked" : a->gps_ok && gps_data() == GPS_DATA_NONE ? " (no GPS data)" : "", bt->present ? bt->percent : -1);
         }
         if (g_hw && a->rig_ok && a->tx_active) {
             float v;
             if (!rig_get_level("SWR", &v)) a->swr = v;
             if (!rig_get_level("RFPOWER_METER", &v)) a->power = v;
+        }
+        if (a->gps_ok) {                                        /* silent or unreadable GPS: say so, once each time it changes */
+            static gps_data_t was;
+            gps_data_t d = gps_data();
+            if (d != was) {
+                const char *dev = a->cfg.gps_device;
+                if (d == GPS_DATA_NONE) { qlog("gps", "no data from %s", dev); app_status(a, "GPS: no data from %s (fitted? right port?)", dev); }
+                else if (d == GPS_DATA_BAD) { qlog("gps", "unreadable data from %s", dev); app_status(a, "GPS: unreadable data - check GPS baud"); }
+                else { qlog("gps", "data from %s", dev); app_status(a, "GPS: receiving data"); }
+                was = d;
+            }
         }
         if (a->gps_ok && a->cfg.auto_grid) {
             gps_state_t g;
@@ -1534,6 +1992,7 @@ void app_halt_tx(app_t *a)
 
 void app_tune(app_t *a, double seconds)
 {
+    if (a->mode == MODE_BCN) { app_status(a, "BCN is receive only"); return; }
     pthread_mutex_lock(&a->lock);
     if (seconds > 30) seconds = 30;
     a->tune_secs = seconds;
@@ -1619,6 +2078,7 @@ static int handle_command(app_t *a, char *cmd)
         else if (!strncasecmp(arg, "ft4", 3)) app_set_mode(a, MODE_FT4);
         else if (!strncasecmp(arg, "js8", 3)) app_set_mode(a, MODE_JS8);
         else if (!strncasecmp(arg, "wspr", 4)) app_set_mode(a, MODE_WSPR);
+        else if (!strncasecmp(arg, "bcn", 3) || !strncasecmp(arg, "beacon", 6)) app_set_mode(a, MODE_BCN);
     } else if (!strcmp(cmd, "/sub")) {
         static const char *s[] = {"normal", "fast", "turbo", "slow"};
         for (int i = 0; i < 4; ++i) if (!strncasecmp(arg, s[i], 3)) { a->js8_sub = i; app_status(a, "JS8 %s", js8_submode_info(i)->name); }
@@ -1754,6 +2214,8 @@ void app_submit_input(app_t *a)
         app_status(a, "queued: %s", s);
     } else if (a->mode == MODE_JS8) {
         queue_js8(a, s, "");
+    } else if (a->mode == MODE_BCN) {
+        app_status(a, "BCN is receive only");
     } else {
         app_status(a, "WSPR is beacon-only: /wspr toggles");
     }

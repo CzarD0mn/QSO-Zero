@@ -135,7 +135,7 @@ int main(int argc, char **argv)
     snprintf(p, sizeof p, "%s/compact_exit.ppm", dir); save_ppm(c, 3, p);
     a.esc_t0 = 0;
 
-    a.screen = 1; a.menu_sel = 20;
+    a.screen = 1; a.menu_sel = 30;
     ui_render(&a, c);
     snprintf(p, sizeof p, "%s/compact_menu.ppm", dir); save_ppm(c, 3, p);
     a.screen = 2;
@@ -164,14 +164,14 @@ int main(int argc, char **argv)
     a.cfg.ghostnet = 0; a.mode = MODE_FT8;
 
     /* device pickers (CAT port / audio in), using QSOZERO_DEVROOT if set */
-    a.screen = 1; a.menu_sel = 24;
+    a.screen = 1; a.menu_sel = 34;
     ui_render(&a, c);
     snprintf(p, sizeof p, "%s/compact_menu_devices.ppm", dir); save_ppm(c, 3, p);
     keyev_t ent = {K_ENTER, 0, 0};
     ui_key(&a, &ent);
     ui_render(&a, c);
     snprintf(p, sizeof p, "%s/compact_pick_port.ppm", dir); save_ppm(c, 3, p);
-    a.screen = 1; a.menu_sel = 25;
+    a.screen = 1; a.menu_sel = 35;
     ui_key(&a, &ent);
     ui_render(&a, c);
     snprintf(p, sizeof p, "%s/compact_pick_audio.ppm", dir); save_ppm(c, 3, p);
@@ -185,7 +185,7 @@ int main(int argc, char **argv)
     ui_render(&a, c);
     snprintf(p, sizeof p, "%s/compact_tools_batt.ppm", dir); save_ppm(c, 3, p);
     a.screen = 0;
-    a.screen = 1; a.menu_sel = 27;
+    a.screen = 1; a.menu_sel = 37;
     { keyev_t e2 = {K_ENTER, 0, 0}; ui_key(&a, &e2); }
     ui_render(&a, c);
     snprintf(p, sizeof p, "%s/compact_pick_aout.ppm", dir); save_ppm(c, 3, p);
@@ -194,7 +194,7 @@ int main(int argc, char **argv)
     a.mix_out = (mixer_level_t){.ok = 1, .percent = 45, .muted = 1, .control = "Speaker"};
     snprintf(a.audio_in_dev, sizeof a.audio_in_dev, "plughw:CARD=Device,DEV=0");
     snprintf(a.audio_out_dev, sizeof a.audio_out_dev, "plughw:CARD=Device,DEV=0");
-    a.screen = 1; a.menu_sel = 26;
+    a.screen = 1; a.menu_sel = 36;
     ui_render(&a, c);
     snprintf(p, sizeof p, "%s/compact_menu_levels.ppm", dir); save_ppm(c, 3, p);
     a.screen = 0;
@@ -209,6 +209,61 @@ int main(int argc, char **argv)
     ui_render(&a, c);
     snprintf(p, sizeof p, "%s/compact_help.ppm", dir); save_ppm(c, 3, p);
     a.screen = 0;
+
+    /* BCN: NCDXF beacons, as heard from FN42 (K1ABC) on a QMX 20-10 m */
+    {
+        snprintf(a.cfg.callsign, sizeof a.cfg.callsign, "K1ABC");
+        snprintf(a.cfg.grid, sizeof a.cfg.grid, "FN42");
+        a.radio = radio_find("qmxhigh");
+        a.band_mask = a.radio->bands;
+        a.band_rejected = 0;
+        a.mode = MODE_BCN; a.band = 5; a.dial_hz = 14100000 - 700; a.bcn_view = 0;
+        double now = clk_now();
+        /* dashes heard per band, beacons in order (as in the mockups) */
+        static const int8_t heard[5][18] = {
+            {4, 2, 3, 1, 0, 0, 1, 0, 0, 0, 1, 2, 2, 3, 3, 2, 2, 4}, {4, 3, 2, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 1, 1, 3},
+            {3, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 1, 1, 0, 1, 2}, {2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 1},
+            {1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}};
+        for (int k = 0; k < 5; ++k)
+            for (int i = 0; i < 18; ++i) { a.bcn[k][i].dashes = heard[k][i]; a.bcn[k][i].snr = (int8_t)(heard[k][i] * 8 - 14); a.bcn[k][i].utc = now - 600; }
+        a.bcn_last = bcn_on_air(0, now - 10); a.bcn_last_k = 0;
+        a.bcn_last_res = (bcn_result_t){.dashes = 3, .snr = {12, 4, -1}, .pitch = 700};
+        snprintf(a.bcn_last_res.cw, sizeof a.bcn_last_res.cw, "%s", bcn_station(a.bcn_last)->call);
+        a.bcn_in_cw = 1; a.bcn_cw_pitch = 700; a.dial_hz = 14100000;
+        /* the waterfall: a CW tone at 700 Hz, keyed */
+        srand(3);
+        for (int r = 0; r < WF_ROWS; ++r)
+            for (int b = 0; b < WF_BINS; ++b) {
+                float f = b * WF_FMAX / WF_BINS, v = 40 + 30 * ((rand() % 1000) / 1000.0f);
+                if (fabsf(f - 700) < 12 && ((r / 3) % 4 != 3)) v = 230 - r;
+                a.wf[r][b] = (uint8_t)(v > 255 ? 255 : v < 0 ? 0 : v);
+            }
+        a.input[0] = 0; a.input_len = 0; a.status_until = 0;
+        ui_render(&a, c);
+        snprintf(p, sizeof p, "%s/compact_bcn.ppm", dir); save_ppm(c, 3, p);
+        ui_render(&a, L);
+        snprintf(p, sizeof p, "%s/large_bcn.ppm", dir); save_ppm(L, 2, p);
+        /* worst-case large BCN header: USB-D, a 3-digit battery, the GPS / SYS clock tag */
+        a.bcn_in_cw = 0; a.batt.now.present = 1; a.batt.now.percent = 100;
+        ui_render(&a, L);
+        snprintf(p, sizeof p, "%s/large_bcn_header_busy.ppm", dir); save_ppm(L, 2, p);
+        a.bcn_in_cw = 1; a.batt.now.present = 0;
+        a.bcn_view = 2;
+        ui_render(&a, c);
+        snprintf(p, sizeof p, "%s/compact_bcn_15m.ppm", dir); save_ppm(c, 3, p);
+        a.screen = 1; a.menu_sel = 0;
+        ui_render(&a, c);
+        snprintf(p, sizeof p, "%s/compact_menu_bcn.ppm", dir); save_ppm(c, 3, p);
+        a.menu_sel = 22;   /* Listen pitch: the cursor stays in the middle */
+        ui_render(&a, c);
+        snprintf(p, sizeof p, "%s/compact_menu_bcn_pitch.ppm", dir); save_ppm(c, 3, p);
+        a.menu_sel = 37;   /* In level, with the In signal bar under it */
+        ui_render(&a, c);
+        snprintf(p, sizeof p, "%s/compact_menu_bcn_inlevel.ppm", dir); save_ppm(c, 3, p);
+        ui_render(&a, L);
+        snprintf(p, sizeof p, "%s/large_menu_bcn.ppm", dir); save_ppm(L, 2, p);
+        a.screen = 0;
+    }
     printf("wrote previews to %s\n", dir);
     return 0;
 }
